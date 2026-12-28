@@ -2,9 +2,11 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   Check,
+  Cloud,
   Copy,
   Download,
   FilePlus2,
+  Globe,
   Pencil,
   RotateCcw,
   Search,
@@ -22,12 +24,21 @@ import {
   formatRelativeDate,
   validateWorkspaceBackup,
 } from '../lib/rag';
+import {
+  buildCornellNotes,
+  estimateReadingMinutes,
+  formatCornellMarkdown,
+} from '../lib/studyTools';
+import { OnlineSourcesPanel } from './OnlineSourcesPanel';
 import type { DailyUsage, DocumentPage, StudyDocument } from '../types';
 
 interface NotesViewProps {
   documents: StudyDocument[];
   usage: DailyUsage;
   unlimited?: boolean;
+  accessToken: string | null;
+  onRequestDriveAccess: () => Promise<string | null>;
+  onTokenExpired: () => void;
   onAddDocument: (
     title: string,
     filename: string,
@@ -48,6 +59,9 @@ export function NotesView({
   documents,
   usage,
   unlimited = false,
+  accessToken,
+  onRequestDriveAccess,
+  onTokenExpired,
   onAddDocument,
   onToggleDocument,
   onDeleteDocument,
@@ -60,6 +74,8 @@ export function NotesView({
 }: NotesViewProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const importInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [addMode, setAddMode] = useState<'local' | 'drive' | 'url'>('local');
 
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
@@ -106,6 +122,22 @@ export function NotesView({
     () => (inspectedDoc ? buildStudyGuideQuestions(inspectedDoc, 4) : []),
     [inspectedDoc],
   );
+
+  const cornellNotes = useMemo(
+    () => (inspectedDoc ? buildCornellNotes(inspectedDoc, 5) : null),
+    [inspectedDoc],
+  );
+
+  const handleCopyCornell = async () => {
+    if (!inspectedDoc || !cornellNotes) return;
+    try {
+      await navigator.clipboard.writeText(formatCornellMarkdown(inspectedDoc.title, cornellNotes));
+      setCopiedSummary(true);
+      setTimeout(() => setCopiedSummary(false), 1800);
+    } catch {
+      // ignore clipboard restrictions
+    }
+  };
 
   const handlePasteSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -294,103 +326,182 @@ export function NotesView({
       </div>
 
       <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
-        {/* Left: Upload + Paste form */}
+        {/* Left: Upload + Online Sources + Paste form */}
         <section className="rounded-xl border border-line bg-surface p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-base font-semibold text-ink">Add notes</h2>
-            <div>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".pdf,.txt,.md"
-                onChange={(e) => void handleFileChange(e)}
-                className="sr-only"
-                aria-label="Upload PDF, text, or markdown note file"
-              />
+            <div className="flex items-center gap-1 rounded-lg bg-surface-subtle p-1" role="tablist" aria-label="Note import source">
               <button
                 type="button"
-                disabled={isExtractingPdf}
-                onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-spruce-border bg-spruce-soft px-3 py-1.5 text-xs font-medium text-spruce hover:bg-spruce hover:text-white disabled:opacity-60"
+                role="tab"
+                aria-selected={addMode === 'local'}
+                onClick={() => {
+                  setAddMode('local');
+                  setFormError('');
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                  addMode === 'local'
+                    ? 'bg-surface text-ink shadow-sm'
+                    : 'text-ink-muted hover:text-ink'
+                }`}
               >
                 <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{isExtractingPdf ? 'Reading PDF...' : 'Choose .pdf / .md / .txt'}</span>
+                <span>File / Paste</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={addMode === 'drive'}
+                onClick={() => {
+                  setAddMode('drive');
+                  setFormError('');
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                  addMode === 'drive'
+                    ? 'bg-surface text-ink shadow-sm'
+                    : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Google Drive</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={addMode === 'url'}
+                onClick={() => {
+                  setAddMode('url');
+                  setFormError('');
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                  addMode === 'url'
+                    ? 'bg-surface text-ink shadow-sm'
+                    : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                <Globe className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Online URL</span>
               </button>
             </div>
           </div>
 
-          <div
-            onDragOver={(e) => {
-              e.preventDefault();
-              if (!isDragging) setIsDragging(true);
-            }}
-            onDragLeave={() => setIsDragging(false)}
-            onDrop={(e) => void handleDropFile(e)}
-            className={`mt-4 rounded-lg border border-dashed px-4 py-3.5 text-center text-xs transition-colors ${
-              isDragging
-                ? 'border-spruce bg-spruce-soft text-spruce'
-                : 'border-line-strong bg-surface-subtle/60 text-ink-muted'
-            }`}
-          >
-            {isExtractingPdf
-              ? 'Extracting text from PDF...'
-              : 'Drag and drop a .pdf, .md, or .txt file here (up to 10 MB / 60 pages). Scanned image-only PDFs are rejected honestly.'}
-          </div>
+          {addMode === 'local' ? (
+            <>
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs text-ink-muted">
+                  Text-based PDFs, Markdown, or plain text files
+                </span>
+                <div>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".pdf,.txt,.md"
+                    onChange={(e) => void handleFileChange(e)}
+                    className="sr-only"
+                    aria-label="Upload PDF, text, or markdown note file"
+                  />
+                  <button
+                    type="button"
+                    disabled={isExtractingPdf}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-spruce-border bg-spruce-soft px-3 py-1.5 text-xs font-medium text-spruce hover:bg-spruce hover:text-white disabled:opacity-60"
+                  >
+                    <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{isExtractingPdf ? 'Reading PDF...' : 'Choose .pdf / .md / .txt'}</span>
+                  </button>
+                </div>
+              </div>
 
-          <form onSubmit={handlePasteSubmit} className="mt-5 space-y-4">
-            <div>
-              <label htmlFor="note-title" className="mb-1.5 block text-xs font-medium text-ink">
-                Document title
-              </label>
-              <input
-                id="note-title"
-                type="text"
-                value={title}
-                onChange={(e) => {
-                  setTitle(e.target.value);
-                  if (formError) setFormError('');
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  if (!isDragging) setIsDragging(true);
                 }}
-                placeholder="e.g. HTTP Caching & CDNs"
-                className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink placeholder:text-ink-muted focus:border-spruce focus:outline-none focus:ring-2 focus:ring-spruce/20"
-              />
-            </div>
+                onDragLeave={() => setIsDragging(false)}
+                onDrop={(e) => void handleDropFile(e)}
+                className={`mt-3 rounded-lg border border-dashed px-4 py-3.5 text-center text-xs transition-colors ${
+                  isDragging
+                    ? 'border-spruce bg-spruce-soft text-spruce'
+                    : 'border-line-strong bg-surface-subtle/60 text-ink-muted'
+                }`}
+              >
+                {isExtractingPdf
+                  ? 'Extracting text from PDF...'
+                  : 'Drag and drop a .pdf, .md, or .txt file here (up to 10 MB / 60 pages). Scanned image-only PDFs are rejected honestly.'}
+              </div>
 
-            <div>
-              <label htmlFor="note-body" className="mb-1.5 block text-xs font-medium text-ink">
-                Note content (use <span className="font-mono">---</span> on its own line for page breaks)
-              </label>
-              <textarea
-                id="note-body"
-                rows={7}
-                value={content}
-                onChange={(e) => {
-                  setContent(e.target.value);
-                  if (formError) setFormError('');
-                }}
-                placeholder="Paste your study notes here. Sentences are split into overlapping chunks with preserved page numbers."
-                className="w-full resize-y rounded-lg border border-line bg-surface px-3 py-2.5 text-sm leading-relaxed text-ink placeholder:text-ink-muted focus:border-spruce focus:outline-none focus:ring-2 focus:ring-spruce/20"
-              />
-            </div>
+              <form onSubmit={handlePasteSubmit} className="mt-5 space-y-4">
+                <div>
+                  <label htmlFor="note-title" className="mb-1.5 block text-xs font-medium text-ink">
+                    Document title
+                  </label>
+                  <input
+                    id="note-title"
+                    type="text"
+                    value={title}
+                    onChange={(e) => {
+                      setTitle(e.target.value);
+                      if (formError) setFormError('');
+                    }}
+                    placeholder="e.g. HTTP Caching & CDNs"
+                    className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink placeholder:text-ink-muted focus:border-spruce focus:outline-none focus:ring-2 focus:ring-spruce/20"
+                  />
+                </div>
 
-            {formError && (
-              <p role="alert" className="text-xs font-medium text-red-700 dark:text-red-300">
-                {formError}
-              </p>
-            )}
-            {formSuccess && (
-              <p role="status" className="text-xs font-medium text-emerald-800 dark:text-emerald-300">
-                {formSuccess}
-              </p>
-            )}
+                <div>
+                  <label htmlFor="note-body" className="mb-1.5 block text-xs font-medium text-ink">
+                    Note content (use <span className="font-mono">---</span> on its own line for page breaks)
+                  </label>
+                  <textarea
+                    id="note-body"
+                    rows={7}
+                    value={content}
+                    onChange={(e) => {
+                      setContent(e.target.value);
+                      if (formError) setFormError('');
+                    }}
+                    placeholder="Paste your study notes here. Sentences are split into overlapping chunks with preserved page numbers."
+                    className="w-full resize-y rounded-lg border border-line bg-surface px-3 py-2.5 text-sm leading-relaxed text-ink placeholder:text-ink-muted focus:border-spruce focus:outline-none focus:ring-2 focus:ring-spruce/20"
+                  />
+                </div>
 
-            <button
-              type="submit"
-              className="inline-flex items-center gap-2 rounded-lg bg-spruce px-4 py-2 text-sm font-medium text-white hover:bg-spruce-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-spruce focus-visible:ring-offset-2"
-            >
-              <FilePlus2 className="h-4 w-4" aria-hidden="true" />
-              <span>Index note</span>
-            </button>
-          </form>
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-2 rounded-lg bg-spruce px-4 py-2 text-sm font-medium text-white hover:bg-spruce-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-spruce focus-visible:ring-offset-2"
+                >
+                  <FilePlus2 className="h-4 w-4" aria-hidden="true" />
+                  <span>Index note</span>
+                </button>
+              </form>
+            </>
+          ) : (
+            <OnlineSourcesPanel
+              mode={addMode}
+              accessToken={accessToken}
+              onRequestDriveAccess={onRequestDriveAccess}
+              onTokenExpired={onTokenExpired}
+              onAddDocument={onAddDocument}
+              onSuccess={(msg) => {
+                setFormSuccess(msg);
+                if (msg) setFormError('');
+              }}
+              onError={(msg) => {
+                setFormError(msg);
+                if (msg) setFormSuccess('');
+              }}
+            />
+          )}
+
+          {formError && (
+            <p role="alert" className="mt-4 text-xs font-medium text-red-700 dark:text-red-300">
+              {formError}
+            </p>
+          )}
+          {formSuccess && (
+            <p role="status" className="mt-4 text-xs font-medium text-emerald-800 dark:text-emerald-300">
+              {formSuccess}
+            </p>
+          )}
 
           {/* Data lifecycle / deletion */}
           <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-4 text-xs">
@@ -565,21 +676,22 @@ export function NotesView({
           </div>
 
           {inspectedDoc && (
-            <div className="rounded-xl border border-line bg-surface p-5">
+            <div className="animate-fade-up rounded-xl border border-line bg-surface p-5 shadow-card">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3">
                 <div className="min-w-0">
                   <h3 className="truncate text-sm font-semibold text-ink">
                     {inspectedDoc.title}
                   </h3>
                   <p className="font-mono text-xs text-ink-muted tabular-nums">
-                    {inspectedChunks.length} passages · {inspectedDoc.wordCount} words
+                    {inspectedChunks.length} passages · {inspectedDoc.wordCount} words · ~
+                    {estimateReadingMinutes(inspectedDoc.wordCount)} min read
                   </p>
                 </div>
                 <div className="flex items-center gap-1 rounded-lg bg-surface-subtle p-1">
                   <button
                     type="button"
                     onClick={() => setInspectorTab('chunks')}
-                    className={`rounded-md px-2.5 py-1 text-xs font-medium ${
+                    className={`rounded-md px-2.5 py-1 text-xs font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-spruce ${
                       inspectorTab === 'chunks'
                         ? 'bg-surface text-ink shadow-sm'
                         : 'text-ink-muted hover:text-ink'
@@ -590,7 +702,7 @@ export function NotesView({
                   <button
                     type="button"
                     onClick={() => setInspectorTab('summary')}
-                    className={`rounded-md px-2.5 py-1 text-xs font-medium ${
+                    className={`rounded-md px-2.5 py-1 text-xs font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-spruce ${
                       inspectorTab === 'summary'
                         ? 'bg-surface text-ink shadow-sm'
                         : 'text-ink-muted hover:text-ink'
@@ -644,53 +756,105 @@ export function NotesView({
                 </div>
               ) : (
                 <div className="mt-4 space-y-5">
-                  <div>
-                    <div className="flex items-center justify-between gap-2">
-                      <h4 className="text-xs font-semibold text-ink">Key sentences</h4>
-                      <button
-                        type="button"
-                        onClick={() => void handleCopySummary()}
-                        className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2 py-1 text-[11px] font-medium text-ink-secondary hover:border-line-strong hover:text-ink"
-                      >
-                        {copiedSummary ? (
-                          <>
-                            <Check className="h-3 w-3 text-emerald-700 dark:text-emerald-300" aria-hidden="true" />
-                            <span>Copied</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="h-3 w-3" aria-hidden="true" />
-                            <span>Copy summary</span>
-                          </>
-                        )}
-                      </button>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-xs font-semibold text-ink">Cornell study sheet</h4>
+                      <p className="text-[11px] text-ink-muted">
+                        Cues on the left trigger recall; page-cited notes sit on the right.
+                      </p>
                     </div>
-                    <ul className="mt-2.5 space-y-2.5">
-                      {docSummary.map((item, idx) => (
-                        <li
-                          key={idx}
-                          className="flex items-start justify-between gap-3 rounded-lg border border-line bg-surface-subtle/60 p-3 text-sm leading-relaxed text-ink-secondary"
-                        >
-                          <span>{item.text}</span>
-                          <span className="shrink-0 font-mono text-[11px] text-ink-muted tabular-nums">
-                            p. {item.pageNumber}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyCornell()}
+                      className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2.5 py-1 text-[11px] font-medium text-ink-secondary hover:border-line-strong hover:text-ink"
+                    >
+                      {copiedSummary ? (
+                        <>
+                          <Check className="h-3 w-3 text-emerald-700 dark:text-emerald-300" aria-hidden="true" />
+                          <span>Copied Cornell .md</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3 w-3" aria-hidden="true" />
+                          <span>Copy Cornell .md</span>
+                        </>
+                      )}
+                    </button>
                   </div>
-                  <div>
-                    <h4 className="text-xs font-semibold text-ink">Top recurring terms</h4>
-                    <p className="mt-2 text-xs leading-relaxed text-ink-secondary tabular-nums">
-                      {keyTerms.map((t, i) => (
-                        <React.Fragment key={t.term}>
-                          {i > 0 && <span aria-hidden="true"> · </span>}
-                          <span className="font-medium text-ink">{t.term}</span>{' '}
-                          <span className="font-mono text-ink-muted">({t.count})</span>
-                        </React.Fragment>
-                      ))}
-                    </p>
-                  </div>
+
+                  {cornellNotes && (
+                    <div className="overflow-hidden rounded-lg border border-line">
+                      <div className="grid grid-cols-1 divide-y divide-line md:grid-cols-[185px_1fr] md:divide-x md:divide-y-0">
+                        <div className="bg-surface-subtle/50 p-3.5">
+                          <p className="font-mono text-[10px] font-medium uppercase tracking-wider text-ink-muted">
+                            Cues &amp; terms
+                          </p>
+                          <div className="mt-2.5 space-y-2">
+                            {cornellNotes.cues.map((cue) => (
+                              <button
+                                key={cue.term}
+                                type="button"
+                                onClick={() => onAskQuestion(cue.prompt)}
+                                title="Click to ask about this term in Ask"
+                                className="flex w-full items-center justify-between gap-2 rounded-md border border-transparent bg-surface/70 px-2.5 py-1.5 text-left text-xs font-medium text-ink transition-colors hover:border-spruce-border hover:bg-spruce-soft hover:text-spruce"
+                              >
+                                <span className="truncate">{cue.term}</span>
+                                <span className="shrink-0 font-mono text-[10px] text-ink-muted tabular-nums">
+                                  p.{cue.pageNumber}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="p-3.5">
+                          <p className="font-mono text-[10px] font-medium uppercase tracking-wider text-ink-muted">
+                            Core notes
+                          </p>
+                          <ul className="mt-2.5 space-y-2.5">
+                            {docSummary.map((item, idx) => (
+                              <li
+                                key={idx}
+                                className="flex items-start justify-between gap-3 border-b border-line/60 pb-2.5 text-sm leading-relaxed text-ink-secondary last:border-b-0 last:pb-0"
+                              >
+                                <span>{item.text}</span>
+                                <span className="shrink-0 font-mono text-[11px] text-ink-muted tabular-nums">
+                                  p. {item.pageNumber}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      </div>
+
+                      {cornellNotes.summary && (
+                        <div className="border-t border-line bg-spruce-soft/45 px-3.5 py-3">
+                          <p className="font-mono text-[10px] font-medium uppercase tracking-wider text-spruce">
+                            Synthesis summary
+                          </p>
+                          <p className="mt-1 text-xs leading-relaxed text-ink-secondary">
+                            {cornellNotes.summary}
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {keyTerms.length > 0 && (
+                    <div>
+                      <h4 className="text-xs font-semibold text-ink">Top recurring terms</h4>
+                      <p className="mt-1.5 text-xs leading-relaxed text-ink-secondary tabular-nums">
+                        {keyTerms.map((t, i) => (
+                          <React.Fragment key={t.term}>
+                            {i > 0 && <span aria-hidden="true"> · </span>}
+                            <span className="font-medium text-ink">{t.term}</span>{' '}
+                            <span className="font-mono text-ink-muted">({t.count})</span>
+                          </React.Fragment>
+                        ))}
+                      </p>
+                    </div>
+                  )}
+
                   {studyQuestions.length > 0 && (
                     <div>
                       <h4 className="text-xs font-semibold text-ink">Practice exam questions</h4>

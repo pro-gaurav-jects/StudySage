@@ -72,6 +72,21 @@ export interface QuizCard {
   sourceSentence: string;
   docTitle: string;
   pageNumber: number;
+  isCustom?: boolean;
+  sourceAnswerId?: string;
+}
+
+export interface MemoryCard {
+  id: string;
+  front: string;
+  back: string;
+  deck: string;
+  hint?: string;
+  starred?: boolean;
+  createdAt: string;
+  sourceDocTitle?: string;
+  sourcePage?: number;
+  sourceAnswerId?: string;
 }
 
 export interface AppFeedback {

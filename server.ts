@@ -1,9 +1,19 @@
 import 'dotenv/config';
 import crypto from 'crypto';
+import dns from 'dns/promises';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
+import {
+  extractReadableTextFromHtml,
+  extractYouTubeCaptionUrl,
+  formatWithSectionBreaks,
+  isPrivateOrLocalIp,
+  parseYouTubeTimedTextXml,
+  rewriteOnlineSourceUrl,
+  validateOnlineUrl,
+} from './src/lib/onlineImport.ts';
 import {
   extractCited,
   SlidingWindowRateLimiter,
@@ -533,6 +543,287 @@ async function createApp() {
       }
     } finally {
       if (!res.writableEnded) res.end();
+    }
+  });
+
+  async function fetchSafeExternal(
+    rawUrl: string,
+    maxBytes: number,
+    redirectsLeft = 3,
+  ): Promise<{ finalUrl: string; contentType: string; buffer: Buffer; status: number }> {
+    const checked = validateOnlineUrl(rawUrl);
+    if (!checked.ok) {
+      throw new Error(checked.error);
+    }
+
+    const records = await dns.lookup(checked.url.hostname, { all: true }).catch(() => []);
+    if (records.length === 0) {
+      throw new Error('Could not resolve that domain name.');
+    }
+    for (const record of records) {
+      if (isPrivateOrLocalIp(record.address)) {
+        throw new Error('Local or private network addresses cannot be imported.');
+      }
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12_000);
+    try {
+      const upstream = await fetch(checked.url.toString(), {
+        method: 'GET',
+        redirect: 'manual',
+        signal: controller.signal,
+        headers: {
+          'User-Agent': 'StudySage-Importer/1.0',
+          Accept: 'text/html,application/pdf,text/plain,text/markdown,*/*;q=0.8',
+        },
+      });
+
+      if (
+        upstream.status === 301 ||
+        upstream.status === 302 ||
+        upstream.status === 303 ||
+        upstream.status === 307 ||
+        upstream.status === 308
+      ) {
+        const location = upstream.headers.get('location');
+        if (!location) {
+          throw new Error('Upstream redirect had no destination.');
+        }
+        if (redirectsLeft <= 0) {
+          throw new Error('Too many redirects while fetching that URL.');
+        }
+        const nextUrl = new URL(location, checked.url).toString();
+        return fetchSafeExternal(nextUrl, maxBytes, redirectsLeft - 1);
+      }
+
+      if (!upstream.ok) {
+        return {
+          finalUrl: checked.url.toString(),
+          contentType: upstream.headers.get('content-type') ?? '',
+          buffer: Buffer.alloc(0),
+          status: upstream.status,
+        };
+      }
+
+      const contentLength = Number(upstream.headers.get('content-length') ?? 0);
+      if (contentLength > maxBytes) {
+        throw new Error(`Remote file exceeds the ${Math.round(maxBytes / (1024 * 1024))} MB limit.`);
+      }
+
+      const reader = upstream.body?.getReader();
+      if (!reader) {
+        throw new Error('Upstream returned an empty response body.');
+      }
+
+      const chunks: Buffer[] = [];
+      let total = 0;
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => {});
+          throw new Error(`Remote file exceeds the ${Math.round(maxBytes / (1024 * 1024))} MB limit.`);
+        }
+        chunks.push(Buffer.from(value));
+      }
+
+      return {
+        finalUrl: checked.url.toString(),
+        contentType: (upstream.headers.get('content-type') ?? '').toLowerCase(),
+        buffer: Buffer.concat(chunks),
+        status: upstream.status,
+      };
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  app.post('/api/import-url', async (req: Request, res: Response) => {
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    const decision = limiter.check(clientIp);
+    if (!decision.allowed) {
+      metrics.rateLimitedTotal++;
+      res.status(429).json({
+        error: `Rate limit exceeded (${RATE_LIMIT_PER_MINUTE} requests per minute). Wait a moment and try again.`,
+      });
+      return;
+    }
+
+    const rawUrl =
+      typeof (req.body as { url?: unknown } | null)?.url === 'string'
+        ? ((req.body as { url: string }).url).trim()
+        : '';
+    const validated = validateOnlineUrl(rawUrl);
+    if (!validated.ok) {
+      res.status(400).json({ error: validated.error });
+      return;
+    }
+
+    const target = rewriteOnlineSourceUrl(validated.url);
+
+    try {
+      const fetched = await fetchSafeExternal(target.fetchUrl, 10 * 1024 * 1024);
+
+      if (fetched.status === 401 || fetched.status === 403) {
+        if (target.sourceKind === 'google-docs') {
+          res.status(403).json({
+            error:
+              'That Google Doc is private. Switch to the Google Drive tab to import it with your signed-in Google account.',
+          });
+          return;
+        }
+        res.status(403).json({ error: 'The source blocked automated access (HTTP 403).' });
+        return;
+      }
+
+      if (fetched.status >= 400) {
+        res.status(400).json({
+          error: `Could not fetch that URL (HTTP ${fetched.status}). Make sure the page is publicly accessible.`,
+        });
+        return;
+      }
+
+      const isPdf =
+        fetched.contentType.includes('application/pdf') ||
+        target.sourceKind === 'arxiv' ||
+        target.sourceKind === 'pdf';
+
+      if (isPdf) {
+        const cleanBase =
+          (target.suggestedTitle ?? 'online-paper')
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-|-$/g, '') || 'online-paper';
+        res.json({
+          kind: 'pdf',
+          sourceKind: target.sourceKind,
+          title: target.suggestedTitle ?? 'Imported Online PDF',
+          filename: `${cleanBase}.pdf`,
+          base64: fetched.buffer.toString('base64'),
+        });
+        return;
+      }
+
+      const rawText = fetched.buffer.toString('utf8');
+
+      if (target.sourceKind === 'youtube') {
+        const { captionUrl, title } = extractYouTubeCaptionUrl(rawText);
+        if (!captionUrl) {
+          res.status(422).json({
+            error: 'No public captions or transcript were found for that YouTube video.',
+          });
+          return;
+        }
+        const captionResp = await fetchSafeExternal(captionUrl, 2 * 1024 * 1024);
+        if (captionResp.status >= 400) {
+          res.status(422).json({ error: 'Could not download captions from that YouTube video.' });
+          return;
+        }
+        const transcript = parseYouTubeTimedTextXml(captionResp.buffer.toString('utf8'));
+        if (transcript.trim().length < 40) {
+          res.status(422).json({
+            error: 'Extracted YouTube captions were too short to index.',
+          });
+          return;
+        }
+        const slug =
+          title
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-|-$/g, '') || 'youtube-transcript';
+        res.json({
+          kind: 'text',
+          sourceKind: 'youtube',
+          title,
+          filename: `${slug}.txt`,
+          format: 'txt',
+          text: transcript,
+        });
+        return;
+      }
+
+      if (
+        target.sourceKind === 'google-docs' &&
+        fetched.contentType.includes('text/html')
+      ) {
+        res.status(403).json({
+          error:
+            'That Google Doc requires sign-in. Use the Google Drive tab to import private Google Docs directly.',
+        });
+        return;
+      }
+
+      const isHtml =
+        fetched.contentType.includes('text/html') ||
+        fetched.contentType.includes('application/xhtml+xml') ||
+        /^\s*<(?:!doctype|html)\b/i.test(rawText.slice(0, 200));
+
+      if (isHtml) {
+        const { title, text } = extractReadableTextFromHtml(
+          rawText,
+          target.suggestedTitle ?? 'Web Study Notes',
+        );
+        if (text.trim().length < 60) {
+          res.status(422).json({
+            error:
+              'That web page did not contain enough readable article text (it may require login or JavaScript rendering).',
+          });
+          return;
+        }
+        const slug =
+          title
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-|-$/g, '') || 'web-notes';
+        res.json({
+          kind: 'text',
+          sourceKind: target.sourceKind,
+          title,
+          filename: `${slug}.md`,
+          format: 'md',
+          text,
+        });
+        return;
+      }
+
+      const formatted = formatWithSectionBreaks(rawText);
+      if (formatted.trim().length < 30) {
+        res.status(422).json({ error: 'The remote file has too little readable text to index.' });
+        return;
+      }
+
+      const fallbackName =
+        target.suggestedTitle ??
+        (decodeURIComponent(validated.url.pathname.split('/').pop() ?? 'Online Notes')
+          .replace(/\.(md|txt)$/i, '')
+          .replace(/[-_]+/g, ' ') || 'Online Notes');
+      const isMd =
+        fetched.contentType.includes('markdown') ||
+        validated.url.pathname.toLowerCase().endsWith('.md');
+      const slug =
+        fallbackName
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-|-$/g, '') || 'online-notes';
+
+      res.json({
+        kind: 'text',
+        sourceKind: target.sourceKind,
+        title: fallbackName,
+        filename: `${slug}.${isMd ? 'md' : 'txt'}`,
+        format: isMd ? 'md' : 'txt',
+        text: formatted,
+      });
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error && err.name === 'AbortError'
+          ? 'Timed out waiting for that URL to respond.'
+          : err instanceof Error
+            ? err.message
+            : 'Unable to import from that URL.';
+      res.status(400).json({ error: msg });
     }
   });
 

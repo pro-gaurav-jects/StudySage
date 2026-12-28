@@ -2,9 +2,22 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AskView } from './components/AskView';
 import { ArchitectureView } from './components/ArchitectureView';
+import { HomePage } from './components/HomePage';
+import { MemoryCardsView } from './components/MemoryCardsView';
 import { NotesView } from './components/NotesView';
 import { PracticeView } from './components/PracticeView';
 import { TopBar, type NavTab } from './components/TopBar';
+import {
+  clearAccessToken,
+  formatAuthError,
+  getAccessToken,
+  googleSignIn,
+  initAuth,
+  logout,
+  requestDriveAccess,
+  type AuthUser,
+} from './lib/auth';
+import { SAMPLE_MEMORY_CARDS } from './data/sampleMemoryCards';
 import { buildInitialHistory, SAMPLE_DOCUMENTS } from './data/sampleNotes';
 import {
   buildExtractiveAnswer,
@@ -20,12 +33,15 @@ import {
   parseTextIntoPages,
   retrievePassages,
 } from './lib/rag';
+import { answerToFlashcard } from './lib/studyTools';
+import { computeCurrentStreakFromLog, normalizeActivityLog } from './lib/streakMap';
 import type {
   AnswerRecord,
   AppFeedback,
   DailyUsage,
   DocumentPage,
   EvalCase,
+  MemoryCard,
   ProviderId,
   ProviderInfo,
   QuizCard,
@@ -42,6 +58,10 @@ const STORAGE_KEYS = {
   threshold: 'studysage.threshold.v1',
   customEvals: 'studysage.customEvals.v1',
   theme: 'studysage.theme.v1',
+  customCards: 'studysage.customCards.v1',
+  activityDates: 'studysage.activityDates.v1',
+  activityLog: 'studysage.activityLog.v1',
+  memoryCards: 'studysage.memoryCards.v1',
 };
 
 const DEFAULT_PROVIDERS: ProviderInfo[] = [
@@ -137,6 +157,21 @@ export default function App() {
   const [customEvalCases, setCustomEvalCases] = useState<EvalCase[]>(() =>
     loadJson<EvalCase[]>(STORAGE_KEYS.customEvals, []),
   );
+  const [customCards, setCustomCards] = useState<QuizCard[]>(() =>
+    loadJson<QuizCard[]>(STORAGE_KEYS.customCards, []),
+  );
+  const [memoryCards, setMemoryCards] = useState<MemoryCard[]>(() =>
+    loadJson<MemoryCard[]>(STORAGE_KEYS.memoryCards, SAMPLE_MEMORY_CARDS),
+  );
+  const [activityLog, setActivityLog] = useState<Record<string, number>>(() => {
+    const rawLog = loadJson<Record<string, number> | null>(STORAGE_KEYS.activityLog, null);
+    const legacy = loadJson<string[]>(STORAGE_KEYS.activityDates, []);
+    const merged = normalizeActivityLog(rawLog, legacy);
+    if (Object.keys(merged).length === 0) {
+      merged[todayKey()] = 1;
+    }
+    return merged;
+  });
   const [isAsking, setIsAsking] = useState(false);
   const [streamingState, setStreamingState] = useState<{
     question: string;
@@ -145,6 +180,21 @@ export default function App() {
   } | null>(null);
   const streamAbortRef = useRef<AbortController | null>(null);
   const [askError, setAskError] = useState<{ message: string; question: string } | null>(null);
+
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [isCheckingAuth, setIsCheckingAuth] = useState(true);
+  const [isSigningIn, setIsSigningIn] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [driveAccessToken, setDriveAccessToken] = useState<string | null>(() => getAccessToken());
+
+  useEffect(() => {
+    const unsubscribe = initAuth((user) => {
+      setAuthUser(user);
+      setDriveAccessToken(user ? getAccessToken() : null);
+      setIsCheckingAuth(false);
+    });
+    return unsubscribe;
+  }, []);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -162,6 +212,53 @@ export default function App() {
       // ignore
     }
   }, [customEvalCases]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.customCards, JSON.stringify(customCards));
+    } catch {
+      // ignore
+    }
+  }, [customCards]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.memoryCards, JSON.stringify(memoryCards));
+    } catch {
+      // ignore
+    }
+  }, [memoryCards]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.activityLog, JSON.stringify(activityLog));
+    } catch {
+      // ignore
+    }
+  }, [activityLog]);
+
+  const recordStudyActivity = () => {
+    const today = todayKey();
+    setActivityLog((prev) => ({ ...prev, [today]: (prev[today] ?? 0) + 1 }));
+  };
+
+  const todayIso = todayKey();
+  const studyStreak = useMemo(
+    () => computeCurrentStreakFromLog(activityLog, todayIso),
+    [activityLog, todayIso],
+  );
+
+  const handleOpenStreakMap = () => {
+    setActiveTab('practice');
+    window.setTimeout(() => {
+      document.getElementById('study-streak-map')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 100);
+  };
+
+  const customCardAnswerIds = useMemo(
+    () => new Set(customCards.map((c) => c.sourceAnswerId).filter(Boolean) as string[]),
+    [customCards],
+  );
 
   useEffect(() => {
     try {
@@ -304,6 +401,7 @@ export default function App() {
     setDocuments((prev) => [newDoc, ...prev]);
     setUsage((prev) => ({ ...prev, uploads: prev.uploads + 1 }));
     setQuizCards([]);
+    recordStudyActivity();
     return null;
   };
 
@@ -355,6 +453,9 @@ export default function App() {
     setHistory([]);
     setFeedbackList([]);
     setQuizCards([]);
+    setCustomCards([]);
+    setMemoryCards([]);
+    setActivityLog({});
     setUsage({ date: todayKey(), uploads: 0, questions: 0 });
     setMinRelevance(DEFAULT_MIN_RELEVANCE);
     try {
@@ -528,6 +629,7 @@ export default function App() {
       };
       setHistory((prev) => [record, ...prev]);
       setUsage((prev) => ({ ...prev, questions: prev.questions + 1 }));
+      recordStudyActivity();
     } catch (err: unknown) {
       if (err instanceof DOMException && err.name === 'AbortError') {
         return;
@@ -572,6 +674,66 @@ export default function App() {
     );
   };
 
+  const handleToggleCustomCard = (record: AnswerRecord) => {
+    const cardId = `custom-card-${record.id}`;
+    const alreadyExists = customCards.some(
+      (c) => c.id === cardId || c.sourceAnswerId === record.id,
+    );
+    if (alreadyExists) {
+      setCustomCards((prev) =>
+        prev.filter((c) => c.id !== cardId && c.sourceAnswerId !== record.id),
+      );
+      setMemoryCards((prev) => prev.filter((c) => c.sourceAnswerId !== record.id));
+      return;
+    }
+    const quizCard = answerToFlashcard(record);
+    recordStudyActivity();
+    setCustomCards((prev) => [quizCard, ...prev]);
+    setMemoryCards((prev) => [
+      {
+        id: `mc-ans-${record.id}`,
+        front: quizCard.prompt,
+        back: quizCard.answer,
+        deck: 'Saved from Ask',
+        hint: quizCard.pageNumber ? `Check ${quizCard.docTitle}, p. ${quizCard.pageNumber}` : undefined,
+        createdAt: new Date().toISOString(),
+        sourceDocTitle: quizCard.docTitle,
+        sourcePage: quizCard.pageNumber,
+        sourceAnswerId: record.id,
+      },
+      ...prev.filter((c) => c.sourceAnswerId !== record.id),
+    ]);
+  };
+
+  const handleDeleteCustomCard = (cardId: string) => {
+    setCustomCards((prev) => prev.filter((c) => c.id !== cardId));
+  };
+
+  const handleCreateMemoryCard = (card: MemoryCard) => {
+    setMemoryCards((prev) => [card, ...prev]);
+  };
+
+  const handleCreateMemoryCardsBulk = (newCards: MemoryCard[]) => {
+    setMemoryCards((prev) => [...newCards, ...prev]);
+  };
+
+  const handleUpdateMemoryCard = (
+    cardId: string,
+    patch: Partial<Pick<MemoryCard, 'front' | 'back' | 'deck' | 'hint'>>,
+  ) => {
+    setMemoryCards((prev) => prev.map((c) => (c.id === cardId ? { ...c, ...patch } : c)));
+  };
+
+  const handleToggleMemoryStar = (cardId: string) => {
+    setMemoryCards((prev) =>
+      prev.map((c) => (c.id === cardId ? { ...c, starred: !c.starred } : c)),
+    );
+  };
+
+  const handleDeleteMemoryCard = (cardId: string) => {
+    setMemoryCards((prev) => prev.filter((c) => c.id !== cardId));
+  };
+
   const handleAskFromStudyGuide = (question: string) => {
     setActiveTab('ask');
     void handleAsk(question);
@@ -595,6 +757,65 @@ export default function App() {
     setFeedbackList((prev) => [entry, ...prev]);
   };
 
+  const handleGoogleSignIn = async () => {
+    setAuthError(null);
+    setIsSigningIn(true);
+    try {
+      const { user, accessToken } = await googleSignIn();
+      setAuthUser(user);
+      setDriveAccessToken(accessToken);
+    } catch (err: unknown) {
+      setAuthError(formatAuthError(err));
+    } finally {
+      setIsSigningIn(false);
+    }
+  };
+
+  const handleRequestDriveAccess = async (): Promise<string | null> => {
+    try {
+      const token = await requestDriveAccess();
+      setDriveAccessToken(token);
+      return token;
+    } catch (err: unknown) {
+      throw new Error(formatAuthError(err));
+    }
+  };
+
+  const handleDriveTokenExpired = () => {
+    clearAccessToken();
+    setDriveAccessToken(null);
+  };
+
+  const handleSignOut = async () => {
+    await logout();
+    setDriveAccessToken(null);
+    setAuthUser(null);
+  };
+
+  if (isCheckingAuth) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-canvas text-ink">
+        <div className="space-y-2 text-center">
+          <p className="font-display text-xl font-semibold text-ink">StudySage</p>
+          <p className="text-xs text-ink-muted">Checking your session...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!authUser) {
+    return (
+      <HomePage
+        isAuthenticated={false}
+        onSignIn={() => void handleGoogleSignIn()}
+        isSigningIn={isSigningIn}
+        authError={authError}
+        theme={theme}
+        onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+      />
+    );
+  }
+
   return (
     <div className="flex min-h-screen flex-col bg-canvas text-ink">
       <TopBar
@@ -603,10 +824,22 @@ export default function App() {
         onOpenUpload={() => setActiveTab('notes')}
         theme={theme}
         onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+        user={authUser}
+        onSignOut={() => void handleSignOut()}
       />
 
       <main className="flex-1">
         <ErrorBoundary onResetSamples={handleResetSamples}>
+        {activeTab === 'home' && (
+          <HomePage
+            isAuthenticated
+            onOpenWorkspace={() => setActiveTab('ask')}
+            onOpenNotes={() => setActiveTab('notes')}
+            theme={theme}
+            onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+          />
+        )}
+
         {activeTab === 'ask' && (
           <AskView
             documents={documents}
@@ -621,6 +854,12 @@ export default function App() {
             onAsk={handleAsk}
             onRateAnswer={handleRateAnswer}
             onTogglePinAnswer={handleTogglePinAnswer}
+            customCardAnswerIds={customCardAnswerIds}
+            onToggleCustomCard={handleToggleCustomCard}
+            studyStreak={studyStreak}
+            activityLog={activityLog}
+            todayIso={todayIso}
+            onOpenStreakMap={handleOpenStreakMap}
             onDeleteAnswer={handleDeleteAnswer}
             onClearHistory={handleClearHistory}
             isAsking={isAsking}
@@ -637,8 +876,27 @@ export default function App() {
           <PracticeView
             enabledDocCount={documents.filter((d) => d.enabled).length}
             cards={quizCards}
+            customCards={customCards}
+            studyStreak={studyStreak}
+            activityLog={activityLog}
+            todayIso={todayIso}
+            onDeleteCustomCard={handleDeleteCustomCard}
+            onRecordActivity={recordStudyActivity}
             onGenerateQuiz={handleGenerateQuiz}
             onGoToNotes={() => setActiveTab('notes')}
+          />
+        )}
+
+        {activeTab === 'cards' && (
+          <MemoryCardsView
+            cards={memoryCards}
+            documents={documents}
+            onCreateCard={handleCreateMemoryCard}
+            onCreateCardsBulk={handleCreateMemoryCardsBulk}
+            onUpdateCard={handleUpdateMemoryCard}
+            onToggleStar={handleToggleMemoryStar}
+            onDeleteCard={handleDeleteMemoryCard}
+            onRecordActivity={recordStudyActivity}
           />
         )}
 
@@ -647,6 +905,9 @@ export default function App() {
             documents={documents}
             usage={usage}
             unlimited={isUnlimitedForProvider(selectedProvider)}
+            accessToken={driveAccessToken}
+            onRequestDriveAccess={handleRequestDriveAccess}
+            onTokenExpired={handleDriveTokenExpired}
             onAddDocument={handleAddDocument}
             onToggleDocument={handleToggleDocument}
             onDeleteDocument={handleDeleteDocument}
@@ -674,14 +935,16 @@ export default function App() {
         </ErrorBoundary>
       </main>
 
-      <footer className="border-t border-line bg-surface">
-        <div className="mx-auto flex max-w-[1360px] flex-wrap items-center justify-between gap-2 px-4 py-4 text-xs text-ink-muted sm:px-6 lg:px-8">
-          <span>StudySage · Free &amp; open-source stack · MIT License</span>
-          <span className="tabular-nums">
-            {documents.length} documents · {chunkIndex.length} active passages
-          </span>
-        </div>
-      </footer>
+      {activeTab !== 'home' && (
+        <footer className="border-t border-line bg-surface">
+          <div className="mx-auto flex max-w-[1360px] flex-wrap items-center justify-between gap-2 px-4 py-4 text-xs text-ink-muted sm:px-6 lg:px-8">
+            <span>StudySage · Free &amp; open-source stack · MIT License</span>
+            <span className="tabular-nums">
+              {documents.length} documents · {chunkIndex.length} active passages
+            </span>
+          </div>
+        </footer>
+      )}
     </div>
   );
 }

@@ -11,6 +11,8 @@ import {
   Copy,
   Download,
   FileText,
+  Flame,
+  Layers,
   Pause,
   Play,
   Quote,
@@ -37,6 +39,7 @@ import {
   isUnlimitedForProvider,
   tokenize,
 } from '../lib/rag';
+import { MiniStreakDots } from './StudyStreakMap';
 import type {
   AnswerRecord,
   DailyUsage,
@@ -60,6 +63,12 @@ interface AskViewProps {
   onAsk: (question: string, overrideProvider?: ProviderId) => Promise<void>;
   onRateAnswer: (answerId: string, rating: 'up' | 'down') => void;
   onTogglePinAnswer: (answerId: string) => void;
+  customCardAnswerIds: Set<string>;
+  onToggleCustomCard: (record: AnswerRecord) => void;
+  studyStreak: number;
+  activityLog: Record<string, number>;
+  todayIso: string;
+  onOpenStreakMap: () => void;
   onDeleteAnswer: (answerId: string) => void;
   onClearHistory: () => void;
   isAsking: boolean;
@@ -165,6 +174,12 @@ export function AskView({
   onAsk,
   onRateAnswer,
   onTogglePinAnswer,
+  customCardAnswerIds,
+  onToggleCustomCard,
+  studyStreak,
+  activityLog,
+  todayIso,
+  onOpenStreakMap,
   onDeleteAnswer,
   onClearHistory,
   isAsking,
@@ -550,8 +565,16 @@ export function AskView({
                   />
                 </div>
               </div>
-              <p className="pt-1 text-ink-muted tabular-nums">
-                Relevance cutoff: <span className="font-mono text-ink">{minRelevance.toFixed(2)}</span>
+              <p className="flex items-center justify-between pt-1 text-ink-muted tabular-nums">
+                <span>
+                  Relevance cutoff: <span className="font-mono text-ink">{minRelevance.toFixed(2)}</span>
+                </span>
+                {studyStreak > 0 && (
+                  <span className="inline-flex items-center gap-1 font-medium text-spruce">
+                    <Flame className="h-3.5 w-3.5" aria-hidden="true" />
+                    {studyStreak}d streak
+                  </span>
+                )}
               </p>
             </div>
           )}
@@ -617,6 +640,12 @@ export function AskView({
             </div>
           </div>
         </section>
+
+        <MiniStreakDots
+          activityLog={activityLog}
+          todayIso={todayIso}
+          onExpand={onOpenStreakMap}
+        />
       </aside>
 
       {/* Main Q&A column */}
@@ -635,7 +664,7 @@ export function AskView({
         {/* Composer */}
         <form
           onSubmit={handleSubmit}
-          className="rounded-xl border border-line bg-surface p-4 shadow-[0_1px_2px_rgba(17,24,39,0.03)]"
+          className="rounded-xl border border-line bg-surface p-4 shadow-composer transition-colors focus-within:border-spruce-border"
         >
           <label htmlFor="ask-input" className="sr-only">
             Ask a question about your uploaded notes
@@ -901,7 +930,7 @@ export function AskView({
               return (
                 <article
                   key={record.id}
-                  className="rounded-xl border border-line bg-surface p-6"
+                  className="animate-fade-up rounded-xl border border-line bg-surface p-6 shadow-card transition-colors"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
                     <StatusLabel status={record.status} />
@@ -1017,6 +1046,26 @@ export function AskView({
                           aria-hidden="true"
                         />
                       </button>
+                      {record.status !== 'refused' && (
+                        <button
+                          type="button"
+                          onClick={() => onToggleCustomCard(record)}
+                          aria-pressed={customCardAnswerIds.has(record.id)}
+                          aria-label={
+                            customCardAnswerIds.has(record.id)
+                              ? `Remove "${record.question}" from flashcards`
+                              : `Add "${record.question}" to flashcards`
+                          }
+                          className={`inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-2.5 text-xs font-medium transition-colors ${
+                            customCardAnswerIds.has(record.id)
+                              ? 'border-spruce bg-spruce-soft text-spruce'
+                              : 'border-line text-ink-secondary hover:border-line-strong hover:text-ink'
+                          }`}
+                        >
+                          <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>{customCardAnswerIds.has(record.id) ? 'In deck' : '+ Card'}</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => {
