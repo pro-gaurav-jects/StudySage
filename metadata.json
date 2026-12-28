@@ -1,0 +1,6 @@
+{
+  "name": "StudySage",
+  "description": "Ask questions of your own notes and get cited answers with page numbers, honest refusals, and practice quizzes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

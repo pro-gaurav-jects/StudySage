@@ -1,0 +1,13 @@
+# Runtime dependencies. pyproject.toml is the source of truth; this file exists
+# because Docker builds and some deploy platforms read it directly.
+fastapi>=0.115
+uvicorn[standard]>=0.30
+pydantic>=2.7
+pydantic-settings>=2.3
+python-multipart>=0.0.9
+jinja2>=3.1
+pypdf>=4.2
+PyJWT>=2.8
+httpx>=0.27
+sqlalchemy>=2.0
+email-validator>=2.1
