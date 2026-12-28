@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AskView } from './components/AskView';
-import { ArchitectureView } from './components/ArchitectureView';
 import { HomePage } from './components/HomePage';
 import { MemoryCardsView } from './components/MemoryCardsView';
 import { NotesView } from './components/NotesView';
@@ -40,7 +39,6 @@ import type {
   AppFeedback,
   DailyUsage,
   DocumentPage,
-  EvalCase,
   MemoryCard,
   ProviderId,
   ProviderInfo,
@@ -56,7 +54,6 @@ const STORAGE_KEYS = {
   usage: 'studysage.usage.v1',
   provider: 'studysage.provider.v1',
   threshold: 'studysage.threshold.v1',
-  customEvals: 'studysage.customEvals.v1',
   theme: 'studysage.theme.v1',
   customCards: 'studysage.customCards.v1',
   activityDates: 'studysage.activityDates.v1',
@@ -154,9 +151,6 @@ export default function App() {
     loadJson<number>(STORAGE_KEYS.threshold, DEFAULT_MIN_RELEVANCE),
   );
   const [quizCards, setQuizCards] = useState<QuizCard[]>([]);
-  const [customEvalCases, setCustomEvalCases] = useState<EvalCase[]>(() =>
-    loadJson<EvalCase[]>(STORAGE_KEYS.customEvals, []),
-  );
   const [customCards, setCustomCards] = useState<QuizCard[]>(() =>
     loadJson<QuizCard[]>(STORAGE_KEYS.customCards, []),
   );
@@ -204,14 +198,6 @@ export default function App() {
       // ignore
     }
   }, [theme]);
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEYS.customEvals, JSON.stringify(customEvalCases));
-    } catch {
-      // ignore
-    }
-  }, [customEvalCases]);
 
   useEffect(() => {
     try {
@@ -650,14 +636,6 @@ export default function App() {
     streamAbortRef.current?.abort();
   };
 
-  const handleAddCustomEval = (evalCase: EvalCase) => {
-    setCustomEvalCases((prev) => [...prev, evalCase]);
-  };
-
-  const handleDeleteCustomEval = (id: string) => {
-    setCustomEvalCases((prev) => prev.filter((c) => c.id !== id));
-  };
-
   const handleRateAnswer = (answerId: string, rating: 'up' | 'down') => {
     setHistory((prev) =>
       prev.map((item) =>
@@ -747,10 +725,16 @@ export default function App() {
     }
   };
 
-  const handleSubmitFeedback = (category: AppFeedback['category'], comment: string) => {
+  const handleSubmitFeedback = (
+    category: AppFeedback['category'],
+    comment: string,
+    email?: string,
+  ) => {
+    const cleanedEmail = email?.trim();
     const entry: AppFeedback = {
       id: `fb-${Date.now()}`,
       category,
+      ...(cleanedEmail ? { email: cleanedEmail } : {}),
       comment,
       createdAt: new Date().toISOString(),
     };
@@ -812,6 +796,8 @@ export default function App() {
         authError={authError}
         theme={theme}
         onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+        feedbackList={feedbackList}
+        onSubmitFeedback={handleSubmitFeedback}
       />
     );
   }
@@ -837,6 +823,8 @@ export default function App() {
             onOpenNotes={() => setActiveTab('notes')}
             theme={theme}
             onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+            feedbackList={feedbackList}
+            onSubmitFeedback={handleSubmitFeedback}
           />
         )}
 
@@ -917,19 +905,6 @@ export default function App() {
             onExportBackup={handleExportBackup}
             onImportBackup={handleImportBackup}
             onDeleteAllData={handleDeleteAllData}
-          />
-        )}
-
-        {activeTab === 'architecture' && (
-          <ArchitectureView
-            chunks={chunkIndex}
-            minRelevance={minRelevance}
-            onChangeMinRelevance={setMinRelevance}
-            customEvalCases={customEvalCases}
-            onAddCustomEval={handleAddCustomEval}
-            onDeleteCustomEval={handleDeleteCustomEval}
-            feedbackList={feedbackList}
-            onSubmitFeedback={handleSubmitFeedback}
           />
         )}
         </ErrorBoundary>

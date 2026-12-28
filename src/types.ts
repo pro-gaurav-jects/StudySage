@@ -92,6 +92,7 @@ export interface MemoryCard {
 export interface AppFeedback {
   id: string;
   category: 'answer-quality' | 'missing-feature' | 'bug' | 'other';
+  email?: string;
   comment: string;
   createdAt: string;
 }

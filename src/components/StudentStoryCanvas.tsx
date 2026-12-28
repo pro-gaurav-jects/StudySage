@@ -814,14 +814,14 @@ export function StudentStoryCanvas({ scrollProgress }: StudentStoryCanvasProps) 
 
       const pose = sampleStudentStoryPose(smoothedProgress);
 
-      // Keep student stage anchored nicely on the right half on desktop, centered lower on mobile
+      // Keep student stage anchored nicely on the right half on desktop, centered slightly higher on mobile so he sits cleanly above & behind the frosted glass card
       const isNarrow = camera.aspect < 1.05;
       const stageAnchorX = isNarrow ? 0 : 1.32;
-      const stageAnchorY = isNarrow ? -0.25 : 0;
+      const stageAnchorY = isNarrow ? 0.24 : 0;
       stageRoot.position.set(stageAnchorX, stageAnchorY, 0);
 
       // Camera softly frames the 4 stages + cursor parallax
-      const camZoomZ = isNarrow ? 7.4 : 5.75 + (pose.deskOpacity * 0.45);
+      const camZoomZ = isNarrow ? 6.65 + pose.deskOpacity * 0.45 : 5.75 + pose.deskOpacity * 0.45;
       _targetCam.set(
         cursorSmoothed.x * 0.55 + (pose.torsoYaw * -0.45),
         0.55 + cursorSmoothed.y * 0.35 + (pose.hipY * 0.25),
@@ -830,7 +830,11 @@ export function StudentStoryCanvas({ scrollProgress }: StudentStoryCanvasProps) 
       camera.position.x = THREE.MathUtils.damp(camera.position.x, _targetCam.x, 4.0, delta);
       camera.position.y = THREE.MathUtils.damp(camera.position.y, _targetCam.y, 4.0, delta);
       camera.position.z = THREE.MathUtils.damp(camera.position.z, _targetCam.z, 4.0, delta);
-      _lookAt.set(stageAnchorX * 0.42 + cursorSmoothed.x * 0.14, stageAnchorY - 0.12, 0.1);
+      _lookAt.set(
+        stageAnchorX * 0.42 + cursorSmoothed.x * 0.14,
+        isNarrow ? 0.04 : -0.12,
+        0.1,
+      );
       camera.lookAt(_lookAt);
 
       // Galaxy reacts gently to cursor & slowly drifts

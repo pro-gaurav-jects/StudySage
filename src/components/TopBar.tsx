@@ -1,7 +1,7 @@
 import { LogOut, Moon, Sun, Upload } from 'lucide-react';
 import type { AuthUser } from '../lib/auth';
 
-export type NavTab = 'home' | 'ask' | 'practice' | 'cards' | 'notes' | 'architecture';
+export type NavTab = 'home' | 'ask' | 'practice' | 'cards' | 'notes';
 
 interface TopBarProps {
   activeTab: NavTab;
@@ -19,7 +19,6 @@ const NAV_ITEMS: { id: NavTab; label: string }[] = [
   { id: 'practice', label: 'Practice' },
   { id: 'cards', label: 'Cards' },
   { id: 'notes', label: 'Notes' },
-  { id: 'architecture', label: 'Architecture' },
 ];
 
 export function TopBar({
@@ -35,7 +34,7 @@ export function TopBar({
   const initial = userLabel.charAt(0).toUpperCase();
 
   return (
-    <header className="sticky top-0 z-30 border-b border-line bg-surface/95 backdrop-blur-sm">
+    <header className="sticky top-0 z-30 border-b border-line/70 bg-surface/75 backdrop-blur-md">
       <div className="mx-auto flex h-16 max-w-[1360px] items-center justify-between gap-4 px-4 sm:gap-6 sm:px-6 lg:px-8">
         <button
           type="button"
@@ -64,7 +63,7 @@ export function TopBar({
           <span>StudySage</span>
         </button>
 
-        <nav aria-label="Primary" className="hidden items-center gap-6 md:flex">
+        <nav aria-label="Primary" className="hidden items-center gap-2 md:flex">
           {NAV_ITEMS.map((item) => {
             const isActive = activeTab === item.id;
             return (
@@ -73,19 +72,13 @@ export function TopBar({
                 type="button"
                 onClick={() => onSelectTab(item.id)}
                 aria-current={isActive ? 'page' : undefined}
-                className={`relative shrink-0 whitespace-nowrap py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-spruce focus-visible:ring-offset-2 ${
+                className={`thick-glass-btn inline-flex h-9 shrink-0 items-center justify-center rounded-xl px-4 text-sm font-semibold whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-spruce focus-visible:ring-offset-2 ${
                   isActive
-                    ? 'text-ink'
-                    : 'text-ink-muted hover:text-ink'
+                    ? 'thick-glass-btn-active'
+                    : 'text-ink-secondary hover:text-ink'
                 }`}
               >
                 {item.label}
-                {isActive && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute inset-x-0 -bottom-[17px] h-[2px] bg-spruce"
-                  />
-                )}
               </button>
             );
           })}
@@ -97,7 +90,7 @@ export function TopBar({
             onClick={onToggleTheme}
             aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark reading theme'}
             title={theme === 'dark' ? 'Light mode' : 'Night reading mode'}
-            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-line bg-surface text-ink-secondary transition-colors hover:border-line-strong hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-spruce"
+            className="thick-glass-btn inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-ink-secondary hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-spruce"
           >
             {theme === 'dark' ? (
               <Sun className="h-4 w-4" aria-hidden="true" />
@@ -109,7 +102,7 @@ export function TopBar({
           <button
             type="button"
             onClick={onOpenUpload}
-            className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-spruce px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-spruce-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-spruce focus-visible:ring-offset-2 sm:px-3.5"
+            className="inline-flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-xl border border-spruce/40 bg-spruce/90 px-3.5 text-sm font-semibold text-white shadow-[inset_0_1.5px_0_rgba(255,255,255,0.35),inset_0_-2.5px_0_rgba(0,0,0,0.28),0_5px_12px_-3px_rgba(15,92,82,0.35)] backdrop-blur-md transition-all hover:-translate-y-px hover:bg-spruce-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-spruce focus-visible:ring-offset-2"
           >
             <Upload className="h-4 w-4" aria-hidden="true" />
             <span className="hidden sm:inline">Upload notes</span>
@@ -143,7 +136,7 @@ export function TopBar({
                 onClick={onSignOut}
                 aria-label="Sign out"
                 title="Sign out"
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 text-xs font-medium text-ink-secondary transition-colors hover:border-line-strong hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-spruce"
+                className="thick-glass-btn inline-flex h-9 items-center gap-1.5 rounded-xl px-2.5 text-xs font-medium text-ink-secondary hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-spruce"
               >
                 <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
                 <span className="hidden sm:inline">Sign out</span>
@@ -153,10 +146,10 @@ export function TopBar({
         </div>
       </div>
 
-      {/* Compact mobile navigation row keeping sticky height well under 15% */}
+      {/* Compact mobile thick-glass navigation row keeping sticky height under 15% */}
       <nav
         aria-label="Mobile"
-        className="flex items-center gap-5 overflow-x-auto border-t border-line px-4 md:hidden"
+        className="flex items-center gap-2 overflow-x-auto border-t border-line/60 px-3 py-2 md:hidden"
       >
         {NAV_ITEMS.map((item) => {
           const isActive = activeTab === item.id;
@@ -166,10 +159,10 @@ export function TopBar({
               type="button"
               onClick={() => onSelectTab(item.id)}
               aria-current={isActive ? 'page' : undefined}
-              className={`shrink-0 whitespace-nowrap border-b-2 py-2.5 text-sm font-medium transition-colors ${
+              className={`thick-glass-btn inline-flex h-8 shrink-0 items-center justify-center rounded-xl px-3.5 text-xs font-semibold whitespace-nowrap ${
                 isActive
-                  ? 'border-spruce text-ink'
-                  : 'border-transparent text-ink-muted hover:text-ink'
+                  ? 'thick-glass-btn-active'
+                  : 'text-ink-secondary hover:text-ink'
               }`}
             >
               {item.label}

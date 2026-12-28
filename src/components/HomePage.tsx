@@ -1,17 +1,21 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   ArrowDown,
   ArrowRight,
+  CheckCircle2,
   ChevronUp,
   Cloud,
   FileDown,
   Flame,
   Layers,
   Lock,
+  MessageSquare,
   Moon,
   Sun,
 } from 'lucide-react';
+import { formatRelativeDate } from '../lib/rag';
 import { clampScrollProgress } from '../lib/studentStory';
+import type { AppFeedback } from '../types';
 import { StudentStoryCanvas } from './StudentStoryCanvas';
 
 interface HomePageProps {
@@ -23,6 +27,12 @@ interface HomePageProps {
   onOpenNotes?: () => void;
   theme?: 'light' | 'dark';
   onToggleTheme?: () => void;
+  feedbackList: AppFeedback[];
+  onSubmitFeedback: (
+    category: AppFeedback['category'],
+    comment: string,
+    email?: string,
+  ) => void;
 }
 
 interface StoryChapter {
@@ -87,9 +97,35 @@ export function HomePage({
   onOpenNotes,
   theme = 'light',
   onToggleTheme,
+  feedbackList,
+  onSubmitFeedback,
 }: HomePageProps) {
   const storyTrackRef = useRef<HTMLDivElement | null>(null);
   const [scrollProgress, setScrollProgress] = useState(0);
+  const [category, setCategory] = useState<AppFeedback['category']>('answer-quality');
+  const [replyEmail, setReplyEmail] = useState('');
+  const [comment, setComment] = useState('');
+  const [feedbackError, setFeedbackError] = useState('');
+  const [feedbackSent, setFeedbackSent] = useState(false);
+
+  const handleFeedbackSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const trimmedEmail = replyEmail.trim();
+    if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setFeedbackError('Enter a valid email address or leave it blank.');
+      return;
+    }
+    const trimmed = comment.trim();
+    if (!trimmed) {
+      setFeedbackError('Write a brief comment before submitting.');
+      return;
+    }
+    onSubmitFeedback(category, trimmed, trimmedEmail || undefined);
+    setReplyEmail('');
+    setComment('');
+    setFeedbackError('');
+    setFeedbackSent(true);
+  };
 
   useEffect(() => {
     const updateProgress = () => {
@@ -171,8 +207,8 @@ export function HomePage({
     <div className="min-h-screen bg-[#050811] text-slate-100">
       {/* Standalone Top Bar when signed out; signed-in mode renders TopBar above */}
       {!isAuthenticated && (
-        <header className="sticky top-0 z-30 border-b border-white/10 bg-[#070B16]/95">
-          <div className="mx-auto flex h-16 max-w-[1360px] items-center justify-between gap-8 px-4 sm:px-6 lg:px-8">
+        <header className="sticky top-0 z-30 border-b border-white/15 bg-[#070B16]/60 backdrop-blur-md">
+          <div className="mx-auto flex h-16 max-w-[1360px] items-center justify-between gap-4 px-4 sm:gap-8 sm:px-6 lg:px-8">
             <a
               href="#top"
               className="inline-flex shrink-0 items-center gap-2.5 whitespace-nowrap font-display text-xl font-semibold tracking-tight text-white"
@@ -199,16 +235,16 @@ export function HomePage({
               <span>StudySage</span>
             </a>
 
-            <nav aria-label="Story chapters" className="hidden items-center gap-6 md:flex">
+            <nav aria-label="Story chapters" className="hidden items-center gap-2 md:flex">
               {STORY_CHAPTERS.map((chap, idx) => (
                 <button
                   key={chap.index}
                   type="button"
                   onClick={() => jumpToChapter(idx)}
-                  className={`shrink-0 whitespace-nowrap text-sm font-medium transition-colors ${
+                  className={`thick-glass-btn-cosmic inline-flex h-9 shrink-0 items-center rounded-xl px-3.5 text-xs font-semibold whitespace-nowrap ${
                     activeChapterIdx === idx
-                      ? 'text-[#5EEAD4]'
-                      : 'text-slate-300 hover:text-white'
+                      ? 'thick-glass-btn-cosmic-active'
+                      : 'text-slate-200 hover:text-white'
                   }`}
                 >
                   {chap.navLabel}
@@ -222,7 +258,7 @@ export function HomePage({
                   type="button"
                   onClick={onToggleTheme}
                   aria-label={theme === 'dark' ? 'Switch workspace to light theme' : 'Switch workspace to dark reading theme'}
-                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-[#0E1528] text-slate-200 transition-colors hover:border-white/30 hover:text-white"
+                  className="thick-glass-btn-cosmic inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-slate-200 hover:text-white"
                 >
                   {theme === 'dark' ? (
                     <Sun className="h-4 w-4" aria-hidden="true" />
@@ -235,7 +271,7 @@ export function HomePage({
                 type="button"
                 onClick={onSignIn}
                 disabled={isSigningIn}
-                className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-[#2DD4BF] px-4 py-2 text-sm font-semibold text-[#050811] transition-colors hover:bg-[#5EEAD4] disabled:opacity-60"
+                className="thick-glass-btn-cosmic thick-glass-btn-cosmic-active inline-flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-4 text-sm font-semibold disabled:opacity-60"
               >
                 <span>{isSigningIn ? 'Signing in...' : 'Sign in'}</span>
               </button>
@@ -250,10 +286,10 @@ export function HomePage({
         <div className="sticky top-16 h-[calc(100vh-4rem)] w-full overflow-hidden">
           <StudentStoryCanvas scrollProgress={scrollProgress} />
 
-          {/* Contrast scrim over left narrative side so text stays crisp on all screen widths */}
+          {/* Ultra-light contrast scrim on desktop left; clear on mobile so the 3D student shows cleanly behind glass cards */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#050811]/92 via-[#050811]/60 to-transparent"
+            className="pointer-events-none absolute inset-0 bg-gradient-to-b from-transparent via-transparent to-[#050811]/20 sm:bg-gradient-to-r sm:from-[#050811]/40 sm:via-[#050811]/12 sm:to-transparent"
           />
         </div>
 
@@ -262,35 +298,39 @@ export function HomePage({
           {STORY_CHAPTERS.map((chapter, idx) => (
             <section
               key={chapter.index}
-              className="mx-auto flex min-h-[86vh] max-w-[1360px] items-start px-4 pb-24 pt-12 sm:items-center sm:px-6 sm:pt-0 lg:px-8"
+              className="mx-auto flex min-h-[86vh] max-w-[1360px] items-end px-4 pb-10 pt-28 sm:items-center sm:px-6 sm:pb-24 sm:pt-0 lg:px-8"
             >
-              <div className="pointer-events-auto max-w-lg rounded-2xl border border-white/12 bg-[#080E1C]/90 p-6 shadow-xl sm:p-8">
-                <div className="flex items-center justify-between gap-3 font-mono text-xs text-[#5EEAD4]">
+              <div className="ios-glass-card pointer-events-auto w-full max-w-lg rounded-[26px] p-5 sm:p-8">
+                <div className="flex items-center justify-between gap-3 font-mono text-xs text-[#7CF5E3] [text-shadow:0_1px_2px_rgba(0,0,0,0.65)]">
                   <span>Chapter {chapter.index} · {chapter.kicker}</span>
-                  <span className="text-slate-400 tabular-nums">{chapter.index} / 04</span>
+                  <span className="text-slate-200/80 tabular-nums">{chapter.index} / 04</span>
                 </div>
 
                 {idx === 0 ? (
-                  <h1 className="mt-3 font-display text-3xl font-semibold tracking-tight text-white sm:text-[40px] sm:leading-[1.1]">
+                  <h1 className="mt-3 font-display text-2xl font-semibold tracking-tight text-white [text-shadow:0_2px_8px_rgba(0,0,0,0.6)] sm:text-[40px] sm:leading-[1.1]">
                     {chapter.title}
                   </h1>
                 ) : (
-                  <h2 className="mt-3 font-display text-3xl font-semibold tracking-tight text-white sm:text-4xl sm:leading-[1.12]">
+                  <h2 className="mt-3 font-display text-2xl font-semibold tracking-tight text-white [text-shadow:0_2px_8px_rgba(0,0,0,0.6)] sm:text-4xl sm:leading-[1.12]">
                     {chapter.title}
                   </h2>
                 )}
 
-                <p className="mt-4 text-base leading-relaxed text-slate-200">{chapter.body}</p>
-                <p className="mt-3 text-sm leading-relaxed text-slate-400">{chapter.detail}</p>
+                <p className="mt-3 text-sm leading-relaxed text-slate-50 [text-shadow:0_1px_3px_rgba(0,0,0,0.65)] sm:mt-4 sm:text-base">
+                  {chapter.body}
+                </p>
+                <p className="mt-2.5 text-xs leading-relaxed text-slate-200/95 [text-shadow:0_1px_3px_rgba(0,0,0,0.65)] sm:mt-3 sm:text-sm">
+                  {chapter.detail}
+                </p>
 
-                <div className="mt-6 flex flex-wrap items-center gap-3">
+                <div className="mt-5 flex flex-wrap items-center gap-3 sm:mt-6">
                   {idx === 0 && (
                     <>
                       {isAuthenticated ? (
                         <button
                           type="button"
                           onClick={onOpenWorkspace}
-                          className="inline-flex items-center gap-2 rounded-lg bg-[#2DD4BF] px-5 py-2.5 text-sm font-semibold text-[#050811] hover:bg-[#5EEAD4]"
+                          className="thick-glass-btn-cosmic thick-glass-btn-cosmic-active inline-flex h-[42px] items-center gap-2 rounded-2xl px-5 text-sm font-semibold"
                         >
                           <span>Open Ask workspace</span>
                           <ArrowRight className="h-4 w-4" aria-hidden="true" />
@@ -301,7 +341,7 @@ export function HomePage({
                       <button
                         type="button"
                         onClick={() => jumpToChapter(1)}
-                        className="inline-flex h-[42px] items-center gap-2 rounded-full border border-white/20 bg-[#0D1528] px-4 text-sm font-medium text-slate-100 hover:border-white/40"
+                        className="thick-glass-btn-cosmic inline-flex h-[42px] items-center gap-2 rounded-2xl px-4 text-sm font-semibold text-white"
                       >
                         <span>Scroll story</span>
                         <ArrowDown className="h-4 w-4 text-[#5EEAD4]" aria-hidden="true" />
@@ -313,7 +353,7 @@ export function HomePage({
                     <button
                       type="button"
                       onClick={() => jumpToChapter(2)}
-                      className="inline-flex items-center gap-2 rounded-lg border border-white/20 bg-[#0D1528] px-4 py-2 text-sm font-medium text-white hover:border-[#2DD4BF]/50"
+                      className="thick-glass-btn-cosmic inline-flex h-[42px] items-center gap-2 rounded-2xl px-4 text-sm font-semibold text-white"
                     >
                       <span>See how he solves it</span>
                       <ArrowDown className="h-4 w-4 text-[#5EEAD4]" aria-hidden="true" />
@@ -326,7 +366,7 @@ export function HomePage({
                         <button
                           type="button"
                           onClick={onOpenNotes}
-                          className="inline-flex items-center gap-2 rounded-lg bg-[#2DD4BF] px-4 py-2 text-sm font-semibold text-[#050811] hover:bg-[#5EEAD4]"
+                          className="thick-glass-btn-cosmic thick-glass-btn-cosmic-active inline-flex h-[42px] items-center gap-2 rounded-2xl px-4 text-sm font-semibold"
                         >
                           <Cloud className="h-4 w-4" aria-hidden="true" />
                           <span>Open Drive &amp; URL Importer</span>
@@ -335,7 +375,7 @@ export function HomePage({
                       <button
                         type="button"
                         onClick={() => jumpToChapter(3)}
-                        className="inline-flex items-center gap-2 rounded-lg border border-white/20 bg-[#0D1528] px-4 py-2 text-sm font-medium text-white hover:border-[#2DD4BF]/50"
+                        className="thick-glass-btn-cosmic inline-flex h-[42px] items-center gap-2 rounded-2xl px-4 text-sm font-semibold text-white"
                       >
                         <span>See the result</span>
                         <ArrowDown className="h-4 w-4 text-[#5EEAD4]" aria-hidden="true" />
@@ -349,7 +389,7 @@ export function HomePage({
                         <button
                           type="button"
                           onClick={onOpenWorkspace}
-                          className="inline-flex items-center gap-2 rounded-lg bg-[#2DD4BF] px-5 py-2.5 text-sm font-semibold text-[#050811] hover:bg-[#5EEAD4]"
+                          className="thick-glass-btn-cosmic thick-glass-btn-cosmic-active inline-flex h-[42px] items-center gap-2 rounded-2xl px-5 text-sm font-semibold"
                         >
                           <span>Start studying now</span>
                           <ArrowRight className="h-4 w-4" aria-hidden="true" />
@@ -360,7 +400,7 @@ export function HomePage({
                       <button
                         type="button"
                         onClick={() => jumpToChapter(0)}
-                        className="inline-flex h-[42px] items-center gap-1.5 rounded-full border border-white/20 bg-[#0D1528] px-4 text-sm font-medium text-slate-200 hover:border-white/40"
+                        className="thick-glass-btn-cosmic inline-flex h-[42px] items-center gap-1.5 rounded-2xl px-4 text-sm font-semibold text-white"
                       >
                         <ChevronUp className="h-4 w-4 text-[#5EEAD4]" aria-hidden="true" />
                         <span>Replay upward</span>
@@ -386,37 +426,166 @@ export function HomePage({
       {/* Compact StudySage Summary Strip Below the 4-Stage Story */}
       <section className="border-t border-white/10 bg-[#070B16] py-14">
         <div className="mx-auto grid max-w-[1200px] grid-cols-1 gap-6 px-4 sm:grid-cols-2 lg:grid-cols-4 sm:px-6 lg:px-8">
-          <div className="rounded-xl border border-white/10 bg-[#0C1222] p-5">
+          <div className="ios-glass-card rounded-2xl p-5">
             <Cloud className="h-5 w-5 text-[#5EEAD4]" aria-hidden="true" />
             <h3 className="mt-3 text-sm font-semibold text-white">Drive &amp; online sources</h3>
-            <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
+            <p className="mt-1.5 text-xs leading-relaxed text-slate-200">
               Import Google Docs, Slides, PDFs, arXiv papers, Wikipedia, GitHub Markdown, and
               YouTube captions.
             </p>
           </div>
-          <div className="rounded-xl border border-white/10 bg-[#0C1222] p-5">
+          <div className="ios-glass-card rounded-2xl p-5">
             <Layers className="h-5 w-5 text-[#5EEAD4]" aria-hidden="true" />
             <h3 className="mt-3 text-sm font-semibold text-white">Interactive 3D memory cards</h3>
-            <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
+            <p className="mt-1.5 text-xs leading-relaxed text-slate-200">
               Flip cards in 3D, auto-extract concepts from any document, play timed Match rounds, or
               export Anki CSV.
             </p>
           </div>
-          <div className="rounded-xl border border-white/10 bg-[#0C1222] p-5">
+          <div className="ios-glass-card rounded-2xl p-5">
             <Flame className="h-5 w-5 text-[#5EEAD4]" aria-hidden="true" />
             <h3 className="mt-3 text-sm font-semibold text-white">GitHub-style streak map</h3>
-            <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
+            <p className="mt-1.5 text-xs leading-relaxed text-slate-200">
               Track daily revision dots across months, review with SM-2 intervals, and focus with a
               built-in Pomodoro timer.
             </p>
           </div>
-          <div className="rounded-xl border border-white/10 bg-[#0C1222] p-5">
+          <div className="ios-glass-card rounded-2xl p-5">
             <Lock className="h-5 w-5 text-[#5EEAD4]" aria-hidden="true" />
             <h3 className="mt-3 text-sm font-semibold text-white">Honest citations &amp; PDF export</h3>
-            <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
+            <p className="mt-1.5 text-xs leading-relaxed text-slate-200">
               Every answer links to its page passage or refuses honestly—and exports cleanly to a
               formatted Q&amp;A PDF.
             </p>
+          </div>
+        </div>
+      </section>
+
+      {/* In-app feedback */}
+      <section className="border-t border-white/10 bg-[#050811] py-14">
+        <div className="mx-auto max-w-[1200px] px-4 sm:px-6 lg:px-8">
+          <div className="ios-glass-card grid grid-cols-1 gap-8 rounded-[26px] p-6 sm:p-8 lg:grid-cols-12">
+            <div className="lg:col-span-5">
+              <div className="inline-flex items-center gap-2 text-[#5EEAD4]">
+                <MessageSquare className="h-4 w-4" aria-hidden="true" />
+                <span className="font-mono text-xs font-medium uppercase tracking-wider">
+                  Feedback
+                </span>
+              </div>
+              <h2 className="mt-2 font-display text-2xl font-semibold tracking-tight text-white">
+                In-app feedback
+              </h2>
+              <p className="mt-2 text-sm leading-relaxed text-slate-300">
+                Stored locally in your browser rather than sent to a third-party form. Share what
+                helped during revision or what feels off.
+              </p>
+            </div>
+
+            <div className="lg:col-span-7">
+              <form onSubmit={handleFeedbackSubmit} className="space-y-4">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="fb-category" className="mb-1.5 block text-xs font-medium text-slate-200">
+                      Category
+                    </label>
+                    <select
+                      id="fb-category"
+                      value={category}
+                      onChange={(e) => setCategory(e.target.value as AppFeedback['category'])}
+                      className="w-full rounded-lg border border-white/15 bg-[#070B16] px-3 py-2 text-sm text-white focus:border-[#2DD4BF] focus:outline-none focus:ring-2 focus:ring-[#2DD4BF]/25"
+                    >
+                      <option value="answer-quality">Answer quality &amp; citations</option>
+                      <option value="missing-feature">Missing feature</option>
+                      <option value="bug">Bug report</option>
+                      <option value="other">Other</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label htmlFor="fb-email" className="mb-1.5 block text-xs font-medium text-slate-200">
+                      Email for reply (optional)
+                    </label>
+                    <input
+                      id="fb-email"
+                      type="email"
+                      value={replyEmail}
+                      onChange={(e) => {
+                        setReplyEmail(e.target.value);
+                        if (feedbackError) setFeedbackError('');
+                        if (feedbackSent) setFeedbackSent(false);
+                      }}
+                      placeholder="you@example.com"
+                      autoComplete="email"
+                      className="w-full rounded-lg border border-white/15 bg-[#070B16] px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:border-[#2DD4BF] focus:outline-none focus:ring-2 focus:ring-[#2DD4BF]/25"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="fb-comment" className="mb-1.5 block text-xs font-medium text-slate-200">
+                    Comment
+                  </label>
+                  <textarea
+                    id="fb-comment"
+                    rows={3}
+                    value={comment}
+                    onChange={(e) => {
+                      setComment(e.target.value);
+                      if (feedbackError) setFeedbackError('');
+                      if (feedbackSent) setFeedbackSent(false);
+                    }}
+                    placeholder="Share what worked or what felt off..."
+                    className="w-full resize-none rounded-lg border border-white/15 bg-[#070B16] px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:border-[#2DD4BF] focus:outline-none focus:ring-2 focus:ring-[#2DD4BF]/25"
+                  />
+                </div>
+
+                {feedbackError && (
+                  <p role="alert" className="text-xs font-medium text-red-300">
+                    {feedbackError}
+                  </p>
+                )}
+                {feedbackSent && (
+                  <p
+                    role="status"
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-300"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    Feedback saved locally.
+                  </p>
+                )}
+
+                <div>
+                  <button
+                    type="submit"
+                    className="thick-glass-btn-cosmic thick-glass-btn-cosmic-active rounded-2xl px-5 py-2.5 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2DD4BF]"
+                  >
+                    Save feedback
+                  </button>
+                </div>
+              </form>
+
+              {feedbackList.length > 0 && (
+                <ul className="mt-6 divide-y divide-white/10 border-t border-white/10">
+                  {feedbackList.map((entry) => (
+                    <li key={entry.id} className="py-3 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-slate-400">
+                        <span className="font-medium capitalize text-slate-200">
+                          {entry.category.replace('-', ' ')}
+                          {entry.email ? (
+                            <span className="font-normal normal-case text-slate-400">
+                              {' '}
+                              · Reply to {entry.email}
+                            </span>
+                          ) : null}
+                        </span>
+                        <span className="tabular-nums">{formatRelativeDate(entry.createdAt)}</span>
+                      </div>
+                      <p className="mt-1 text-sm text-slate-300">{entry.comment}</p>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           </div>
         </div>
       </section>
