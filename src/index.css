@@ -5,18 +5,36 @@
   --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
 
-  --color-canvas: #F5F6F8;
+  --color-canvas: #F4F5F7;
   --color-surface: #FFFFFF;
-  --color-surface-subtle: #F0F2F5;
+  --color-surface-subtle: #EDF0F4;
   --color-ink: #111827;
   --color-ink-secondary: #4B5563;
-  --color-ink-muted: #6B7280;
-  --color-line: #E2E6EC;
-  --color-line-strong: #CBD2DC;
+  --color-ink-muted: #647082;
+  --color-line: #E0E5EC;
+  --color-line-strong: #C6CFDC;
   --color-spruce: #0F5C52;
   --color-spruce-hover: #0B463E;
-  --color-spruce-soft: #EBF4F2;
-  --color-spruce-border: #C5DDD9;
+  --color-spruce-soft: #E8F3F1;
+  --color-spruce-border: #BED8D3;
+}
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+html.dark {
+  color-scheme: dark;
+  --color-canvas: #0D1117;
+  --color-surface: #151B24;
+  --color-surface-subtle: #1D2532;
+  --color-ink: #F1F5F9;
+  --color-ink-secondary: #CBD5E1;
+  --color-ink-muted: #8FA0B5;
+  --color-line: #263141;
+  --color-line-strong: #37475E;
+  --color-spruce: #2BA894;
+  --color-spruce-hover: #3CC0AA;
+  --color-spruce-soft: #132A28;
+  --color-spruce-border: #214B47;
 }
 
 @layer base {
@@ -31,7 +49,14 @@
   body {
     min-height: 100vh;
     background-color: var(--color-canvas);
+    background-image: radial-gradient(
+      ellipse 85% 420px at 50% -120px,
+      color-mix(in srgb, var(--color-spruce) 7%, transparent),
+      transparent 70%
+    );
+    background-repeat: no-repeat;
     color: var(--color-ink);
+    transition: background-color 0.2s ease, color 0.2s ease;
   }
 
   h1, h2 {

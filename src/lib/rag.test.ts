@@ -2,8 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildExtractiveAnswer,
+  buildStudyGuideQuestions,
   chunkDocument,
+  computeDocumentFingerprint,
   extractCitedIndices,
+  formatDuration,
+  formatHistoryMarkdown,
   generateQuizCards,
   hashEmbed,
   parseTextIntoPages,
@@ -96,3 +100,55 @@ test('generateQuizCards produces fill-in-the-blank cards with source reveal', ()
   assert.ok(cards[0].options.includes(cards[0].answer));
   assert.ok(cards[0].pageNumber >= 1);
 });
+
+test('computeDocumentFingerprint normalizes whitespace and casing for duplicate detection', () => {
+  const fp1 = computeDocumentFingerprint([{ text: 'Thylakoid   membrane\nATP' }]);
+  const fp2 = computeDocumentFingerprint([{ text: 'thylakoid membrane atp' }]);
+  const fp3 = computeDocumentFingerprint([{ text: 'Calvin cycle in the stroma' }]);
+  assert.equal(fp1, fp2);
+  assert.notEqual(fp1, fp3);
+});
+
+test('formatHistoryMarkdown includes all answers, statuses, and citation sources', () => {
+  const md = formatHistoryMarkdown([
+    {
+      question: 'Where do light reactions occur?',
+      answer: 'On the thylakoid membrane [1].',
+      status: 'grounded',
+      createdAt: '2026-12-28T10:00:00Z',
+      citations: [
+        {
+          id: 'c1',
+          docId: 'doc-bio',
+          docTitle: 'Photosynthesis Notes',
+          filename: 'sample-notes.pdf',
+          pageNumber: 1,
+          chunkIndex: 0,
+          text: 'Thylakoid membrane.',
+          embedding: [],
+          cosine: 0.7,
+          bm25: 0.9,
+          score: 0.78,
+          citationIndex: 1,
+        },
+      ],
+    },
+  ]);
+  assert.match(md, /# StudySage Study Session/);
+  assert.match(md, /### Where do light reactions occur\?/);
+  assert.match(md, /\[1\] Photosynthesis Notes \(page 1, score 0\.78\)/);
+  assert.match(md, /_Status: grounded_/);
+});
+
+test('formatDuration renders readable seconds, minutes, and hours', () => {
+  assert.equal(formatDuration(42), '42s');
+  assert.equal(formatDuration(75), '1m 15s');
+  assert.equal(formatDuration(3720), '1h 02m');
+});
+
+test('buildStudyGuideQuestions creates targeted questions from document terms', () => {
+  const questions = buildStudyGuideQuestions(sampleDoc, 3);
+  assert.equal(questions.length, 3);
+  assert.ok(questions.every((q) => q.endsWith('?')));
+});
+

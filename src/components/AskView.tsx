@@ -1,28 +1,38 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUp,
   BookOpen,
+  Bookmark,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Copy,
+  Download,
   FileText,
+  Pause,
+  Play,
   Quote,
+  RotateCcw,
   Search,
   ShieldAlert,
   Square,
   ThumbsDown,
   ThumbsUp,
+  Timer,
   Trash2,
+  Volume2,
+  VolumeX,
   XCircle,
 } from 'lucide-react';
 import { SUGGESTED_QUESTIONS } from '../data/sampleNotes';
+import { downloadQaHistoryPdf } from '../lib/pdfExport';
 import {
   DAILY_QUESTION_LIMIT,
   DAILY_UPLOAD_LIMIT,
   formatAnswerMarkdown,
+  formatHistoryMarkdown,
   formatRelativeDate,
   isUnlimitedForProvider,
   tokenize,
@@ -35,7 +45,7 @@ import type {
   StudyDocument,
 } from '../types';
 
-type HistoryFilter = 'all' | 'cited' | 'refused' | 'helpful';
+type HistoryFilter = 'all' | 'cited' | 'saved' | 'refused' | 'helpful';
 
 interface AskViewProps {
   documents: StudyDocument[];
@@ -43,11 +53,14 @@ interface AskViewProps {
   selectedProvider: ProviderId;
   onSelectProvider: (id: ProviderId) => void;
   onToggleDocument: (docId: string) => void;
+  onToggleAllDocuments: (enable: boolean) => void;
   onDeleteDocument: (docId: string) => void;
   onOpenUpload: () => void;
   history: AnswerRecord[];
   onAsk: (question: string, overrideProvider?: ProviderId) => Promise<void>;
   onRateAnswer: (answerId: string, rating: 'up' | 'down') => void;
+  onTogglePinAnswer: (answerId: string) => void;
+  onDeleteAnswer: (answerId: string) => void;
   onClearHistory: () => void;
   isAsking: boolean;
   streamingState: { question: string; text: string; provider: ProviderId } | null;
@@ -109,7 +122,7 @@ function renderAnswerWithCitations(
 function StatusLabel({ status }: { status: AnswerRecord['status'] }) {
   if (status === 'grounded') {
     return (
-      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-800">
+      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-800 dark:text-emerald-300">
         <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
         Grounded with citations
       </span>
@@ -125,14 +138,14 @@ function StatusLabel({ status }: { status: AnswerRecord['status'] }) {
   }
   if (status === 'ungrounded') {
     return (
-      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-800">
+      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-800 dark:text-amber-300">
         <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
         Ungrounded — verify sources below
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-red-800">
+    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-red-800 dark:text-red-300">
       <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
       Refused — insufficient match
     </span>
@@ -145,11 +158,14 @@ export function AskView({
   selectedProvider,
   onSelectProvider,
   onToggleDocument,
+  onToggleAllDocuments,
   onDeleteDocument,
   onOpenUpload,
   history,
   onAsk,
   onRateAnswer,
+  onTogglePinAnswer,
+  onDeleteAnswer,
   onClearHistory,
   isAsking,
   streamingState,
@@ -167,15 +183,71 @@ export function AskView({
   const [searchTerm, setSearchTerm] = useState('');
   const [filter, setFilter] = useState<HistoryFilter>('all');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copiedQuoteKey, setCopiedQuoteKey] = useState<string | null>(null);
+  const [confirmClearHistory, setConfirmClearHistory] = useState(false);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [pdfSaved, setPdfSaved] = useState(false);
+  const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const [timerMode, setTimerMode] = useState<'focus' | 'break'>('focus');
+  const [timerRunning, setTimerRunning] = useState(false);
+  const [secondsLeft, setSecondsLeft] = useState(25 * 60);
+
+  useEffect(() => {
+    if (!timerRunning) return;
+    const id = window.setInterval(() => {
+      setSecondsLeft((prev) => {
+        if (prev <= 1) {
+          setTimerRunning(false);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [timerRunning]);
+
+  useEffect(() => {
+    return () => {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        inputRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const enabledDocs = documents.filter((d) => d.enabled);
   const activeProviderInfo =
     providers.find((p) => p.id === selectedProvider) ?? providers[0];
 
+  const filterCounts = useMemo(() => {
+    let cited = 0;
+    let saved = 0;
+    let refused = 0;
+    let helpful = 0;
+    for (const r of history) {
+      if (r.status === 'refused') refused++;
+      else cited++;
+      if (r.pinned) saved++;
+      if (r.rating === 'up') helpful++;
+    }
+    return { all: history.length, cited, saved, refused, helpful };
+  }, [history]);
+
   const filteredHistory = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return history.filter((record) => {
       if (filter === 'cited' && record.status === 'refused') return false;
+      if (filter === 'saved' && !record.pinned) return false;
       if (filter === 'refused' && record.status !== 'refused') return false;
       if (filter === 'helpful' && record.rating !== 'up') return false;
       if (!q) return true;
@@ -185,6 +257,33 @@ export function AskView({
       );
     });
   }, [history, filter, searchTerm]);
+
+  const handleToggleSpeak = (record: AnswerRecord) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    if (speakingId === record.id) {
+      window.speechSynthesis.cancel();
+      setSpeakingId(null);
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const cleanText = `${record.question}. ${record.answer.replace(/\[\d+\]/g, '')}`;
+    const utterance = new SpeechSynthesisUtterance(cleanText);
+    utterance.rate = 1.0;
+    utterance.onend = () => setSpeakingId(null);
+    utterance.onerror = () => setSpeakingId(null);
+    setSpeakingId(record.id);
+    window.speechSynthesis.speak(utterance);
+  };
+
+  const switchTimerMode = (mode: 'focus' | 'break') => {
+    setTimerRunning(false);
+    setTimerMode(mode);
+    setSecondsLeft(mode === 'focus' ? 25 * 60 : 5 * 60);
+  };
+
+  const timerDisplay = `${String(Math.floor(secondsLeft / 60)).padStart(2, '0')}:${String(
+    secondsLeft % 60,
+  ).padStart(2, '0')}`;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -238,6 +337,33 @@ export function AskView({
     }
   };
 
+  const handleExportSessionMd = () => {
+    const md = formatHistoryMarkdown(filteredHistory);
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'studysage-session.md';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportAllPdf = async () => {
+    if (history.length === 0 || isExportingPdf) return;
+    setIsExportingPdf(true);
+    try {
+      await downloadQaHistoryPdf(history);
+      setPdfSaved(true);
+      setTimeout(() => setPdfSaved(false), 2000);
+    } catch {
+      setInputError('Could not generate the PDF file in this browser.');
+    } finally {
+      setIsExportingPdf(false);
+    }
+  };
+
   return (
     <div className="mx-auto grid max-w-[1360px] grid-cols-1 gap-8 px-4 py-8 sm:px-6 lg:grid-cols-[312px_minmax(0,1fr)] lg:px-8">
       {/* Left rail: documents, model selector, usage */}
@@ -247,9 +373,20 @@ export function AskView({
             <h2 id="rail-docs-heading" className="text-sm font-semibold text-ink">
               Your notes
             </h2>
-            <span className="font-mono text-xs text-ink-muted tabular-nums">
-              {enabledDocs.length}/{documents.length} active
-            </span>
+            <div className="flex items-center gap-2">
+              {documents.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => onToggleAllDocuments(enabledDocs.length < documents.length)}
+                  className="text-[11px] font-medium text-spruce hover:underline"
+                >
+                  {enabledDocs.length < documents.length ? 'Select all' : 'Clear all'}
+                </button>
+              )}
+              <span className="font-mono text-xs text-ink-muted tabular-nums">
+                {enabledDocs.length}/{documents.length} active
+              </span>
+            </div>
           </div>
 
           {documents.length === 0 ? (
@@ -295,7 +432,7 @@ export function AskView({
                     type="button"
                     onClick={() => onDeleteDocument(doc.id)}
                     aria-label={`Delete ${doc.title}`}
-                    className="mt-0.5 shrink-0 rounded p-1 text-ink-muted transition-colors hover:bg-surface-subtle hover:text-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-spruce"
+                    className="mt-0.5 shrink-0 rounded p-1 text-ink-muted transition-colors hover:bg-surface-subtle hover:text-red-700 dark:hover:text-red-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-spruce"
                   >
                     <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
@@ -332,7 +469,7 @@ export function AskView({
                     <span className="truncate text-sm font-medium">{provider.label}</span>
                     <span
                       className={`shrink-0 text-[11px] font-medium ${
-                        provider.available ? 'text-emerald-800' : 'text-ink-muted'
+                        provider.available ? 'text-emerald-800 dark:text-emerald-300' : 'text-ink-muted'
                       }`}
                     >
                       {provider.available ? 'Ready' : 'Unavailable'}
@@ -365,11 +502,11 @@ export function AskView({
             <div className="space-y-2 text-xs text-ink-secondary">
               <div className="flex items-center justify-between tabular-nums">
                 <span>Questions asked</span>
-                <span className="font-mono text-emerald-800">{usage.questions} · Unlimited</span>
+                <span className="font-mono text-emerald-800 dark:text-emerald-300">{usage.questions} · Unlimited</span>
               </div>
               <div className="flex items-center justify-between tabular-nums">
                 <span>Documents uploaded</span>
-                <span className="font-mono text-emerald-800">{usage.uploads} · Unlimited</span>
+                <span className="font-mono text-emerald-800 dark:text-emerald-300">{usage.uploads} · Unlimited</span>
               </div>
               <p className="pt-1 text-ink-muted">
                 No question, upload, or per-minute limits while running local Ollama.
@@ -418,6 +555,67 @@ export function AskView({
               </p>
             </div>
           )}
+        </section>
+
+        {/* Compact Pomodoro study focus timer */}
+        <section aria-labelledby="rail-timer-heading" className="border-t border-line pt-5">
+          <div className="flex items-center justify-between gap-2">
+            <h2 id="rail-timer-heading" className="inline-flex items-center gap-1.5 text-sm font-semibold text-ink">
+              <Timer className="h-3.5 w-3.5 text-spruce" aria-hidden="true" />
+              Focus timer
+            </h2>
+            <div className="flex items-center gap-1 rounded-md bg-surface-subtle p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => switchTimerMode('focus')}
+                className={`rounded px-1.5 py-0.5 font-medium ${
+                  timerMode === 'focus' ? 'bg-surface text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                25m
+              </button>
+              <button
+                type="button"
+                onClick={() => switchTimerMode('break')}
+                className={`rounded px-1.5 py-0.5 font-medium ${
+                  timerMode === 'break' ? 'bg-surface text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                5m
+              </button>
+            </div>
+          </div>
+
+          <div className="mt-3 flex items-center justify-between rounded-lg border border-line bg-surface px-3 py-2.5">
+            <span className="font-mono text-lg font-medium text-ink tabular-nums">
+              {secondsLeft === 0 ? 'Done' : timerDisplay}
+            </span>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  if (secondsLeft === 0) switchTimerMode(timerMode);
+                  setTimerRunning((r) => !r);
+                }}
+                aria-label={timerRunning ? 'Pause focus timer' : 'Start focus timer'}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-spruce text-white transition-colors hover:bg-spruce-hover"
+              >
+                {timerRunning ? (
+                  <Pause className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => switchTimerMode(timerMode)}
+                aria-label="Reset focus timer"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-line text-ink-muted transition-colors hover:text-ink"
+              >
+                <RotateCcw className="h-3 w-3" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
         </section>
       </aside>
 
@@ -474,7 +672,7 @@ export function AskView({
           </div>
 
           {inputError && (
-            <p role="alert" className="mt-2 text-xs font-medium text-red-700">
+            <p role="alert" className="mt-2 text-xs font-medium text-red-700 dark:text-red-300">
               {inputError}
             </p>
           )}
@@ -494,9 +692,16 @@ export function AskView({
                 </button>
               ))}
             </div>
-            {question.length > 400 && (
+            {question.length > 400 ? (
               <span className="font-mono text-[11px] text-ink-muted tabular-nums">
                 {question.length}/600
+              </span>
+            ) : (
+              <span className="hidden text-[11px] text-ink-muted sm:inline">
+                <kbd className="rounded border border-line bg-surface-subtle px-1 py-0.5 font-mono text-[10px] text-ink-secondary">
+                  ⌘K
+                </kbd>{' '}
+                to focus · Enter to ask
               </span>
             )}
           </div>
@@ -506,24 +711,32 @@ export function AskView({
         {askError && (
           <div
             role="alert"
-            className="flex flex-col gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950 sm:flex-row sm:items-center sm:justify-between"
+            className="flex flex-col gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-100 sm:flex-row sm:items-center sm:justify-between"
           >
             <div className="flex items-start gap-2.5">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden="true" />
               <p className="leading-relaxed">{askError.message}</p>
             </div>
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void onAsk(askError.question)}
+                className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-amber-400 bg-surface px-3 py-1.5 text-xs font-medium text-amber-950 hover:bg-amber-100 dark:border-amber-700 dark:text-amber-100 dark:hover:bg-amber-900/50"
+              >
+                <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                <span>Retry</span>
+              </button>
               <button
                 type="button"
                 onClick={() => void onAsk(askError.question, 'extractive')}
-                className="whitespace-nowrap rounded-lg bg-amber-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-800"
+                className="whitespace-nowrap rounded-lg bg-amber-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-800 dark:bg-amber-600 dark:hover:bg-amber-500"
               >
                 Answer with extractive quotes
               </button>
               <button
                 type="button"
                 onClick={onDismissError}
-                className="whitespace-nowrap rounded-lg border border-amber-300 px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100"
+                className="whitespace-nowrap rounded-lg border border-amber-300 px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100 dark:border-amber-700 dark:text-amber-200 dark:hover:bg-amber-900/40"
               >
                 Dismiss
               </button>
@@ -534,32 +747,34 @@ export function AskView({
         {/* Search & filter bar */}
         {history.length > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-1 rounded-lg bg-surface-subtle p-1">
+            <div className="flex items-center gap-1 overflow-x-auto rounded-lg bg-surface-subtle p-1">
               {(
                 [
-                  { id: 'all', label: 'All' },
-                  { id: 'cited', label: 'Cited' },
-                  { id: 'refused', label: 'Refused' },
-                  { id: 'helpful', label: 'Helpful' },
-                ] as { id: HistoryFilter; label: string }[]
+                  { id: 'all', label: 'All', count: filterCounts.all },
+                  { id: 'cited', label: 'Cited', count: filterCounts.cited },
+                  { id: 'saved', label: 'Saved', count: filterCounts.saved },
+                  { id: 'refused', label: 'Refused', count: filterCounts.refused },
+                  { id: 'helpful', label: 'Helpful', count: filterCounts.helpful },
+                ] as { id: HistoryFilter; label: string; count: number }[]
               ).map((tab) => (
                 <button
                   key={tab.id}
                   type="button"
                   onClick={() => setFilter(tab.id)}
-                  className={`whitespace-nowrap rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+                  className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium transition-colors tabular-nums ${
                     filter === tab.id
                       ? 'bg-surface text-ink shadow-sm'
                       : 'text-ink-muted hover:text-ink'
                   }`}
                 >
-                  {tab.label}
+                  <span>{tab.label}</span>
+                  <span className="font-mono text-[10px] opacity-70">{tab.count}</span>
                 </button>
               ))}
             </div>
 
-            <div className="flex flex-1 items-center justify-end gap-2 sm:flex-initial">
-              <div className="relative w-full sm:w-64">
+            <div className="flex flex-1 flex-wrap items-center justify-end gap-2 sm:flex-initial">
+              <div className="relative w-full sm:w-56">
                 <Search
                   className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-muted"
                   aria-hidden="true"
@@ -573,15 +788,64 @@ export function AskView({
                   className="w-full rounded-lg border border-line bg-surface py-1.5 pl-8 pr-3 text-xs text-ink placeholder:text-ink-muted focus:border-spruce focus:outline-none focus:ring-2 focus:ring-spruce/20"
                 />
               </div>
-              {history.length > 1 && (
-                <button
-                  type="button"
-                  onClick={onClearHistory}
-                  className="shrink-0 whitespace-nowrap rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs font-medium text-ink-muted hover:border-line-strong hover:text-ink"
-                >
-                  Clear
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={handleExportSessionMd}
+                disabled={filteredHistory.length === 0}
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs font-medium text-ink-secondary hover:border-line-strong hover:text-ink disabled:opacity-50"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Export .md</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleExportAllPdf()}
+                disabled={history.length === 0 || isExportingPdf}
+                aria-label="Download PDF of all questions and answers"
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-spruce-border bg-spruce-soft px-2.5 py-1.5 text-xs font-medium text-spruce transition-colors hover:bg-spruce hover:text-white disabled:opacity-50"
+              >
+                {pdfSaved ? (
+                  <>
+                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Saved PDF</span>
+                  </>
+                ) : (
+                  <>
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{isExportingPdf ? 'Building...' : 'Export PDF'}</span>
+                  </>
+                )}
+              </button>
+              {history.length > 1 &&
+                (confirmClearHistory ? (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClearHistory();
+                        setConfirmClearHistory(false);
+                      }}
+                      className="shrink-0 whitespace-nowrap rounded-lg bg-red-700 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-red-800"
+                    >
+                      Confirm
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearHistory(false)}
+                      className="shrink-0 whitespace-nowrap rounded-lg border border-line bg-surface px-2 py-1.5 text-xs font-medium text-ink-secondary hover:text-ink"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearHistory(true)}
+                    className="shrink-0 whitespace-nowrap rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs font-medium text-ink-muted hover:border-line-strong hover:text-red-700 dark:hover:text-red-300"
+                  >
+                    Clear
+                  </button>
+                ))}
             </div>
           </div>
         )}
@@ -677,7 +941,7 @@ export function AskView({
                   </p>
 
                   {record.fallbackNotice && (
-                    <p className="mt-3 text-xs text-amber-800">{record.fallbackNotice}</p>
+                    <p className="mt-3 text-xs text-amber-800 dark:text-amber-300">{record.fallbackNotice}</p>
                   )}
 
                   {/* Footer bar: citations disclosure + copy + feedback */}
@@ -706,14 +970,60 @@ export function AskView({
                       </span>
                     )}
 
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleSpeak(record)}
+                        aria-label={
+                          speakingId === record.id
+                            ? `Stop reading "${record.question}" aloud`
+                            : `Read "${record.question}" aloud`
+                        }
+                        className={`inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-2.5 text-xs font-medium transition-colors ${
+                          speakingId === record.id
+                            ? 'border-spruce bg-spruce-soft text-spruce'
+                            : 'border-line text-ink-secondary hover:border-line-strong hover:text-ink'
+                        }`}
+                      >
+                        {speakingId === record.id ? (
+                          <>
+                            <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Stop</span>
+                          </>
+                        ) : (
+                          <>
+                            <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Listen</span>
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onTogglePinAnswer(record.id)}
+                        aria-label={
+                          record.pinned
+                            ? `Remove "${record.question}" from saved notes`
+                            : `Save "${record.question}" as study note`
+                        }
+                        aria-pressed={Boolean(record.pinned)}
+                        className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border transition-colors ${
+                          record.pinned
+                            ? 'border-spruce bg-spruce-soft text-spruce'
+                            : 'border-line text-ink-muted hover:text-ink'
+                        }`}
+                      >
+                        <Bookmark
+                          className={`h-3.5 w-3.5 ${record.pinned ? 'fill-current' : ''}`}
+                          aria-hidden="true"
+                        />
+                      </button>
                       <button
                         type="button"
                         onClick={() => {
                           setQuestion(`Follow up on "${record.question}": `);
                           inputRef.current?.focus();
                         }}
-                        className="inline-flex h-8 items-center rounded-md border border-line px-2.5 text-xs font-medium text-ink-secondary transition-colors hover:border-line-strong hover:text-ink"
+                        className="inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-md border border-line px-2.5 text-xs font-medium text-ink-secondary transition-colors hover:border-line-strong hover:text-ink"
                       >
                         Follow up
                       </button>
@@ -721,21 +1031,20 @@ export function AskView({
                         type="button"
                         onClick={() => void handleCopyMarkdown(record)}
                         aria-label={`Copy answer to "${record.question}" as Markdown`}
-                        className="mr-2 inline-flex h-8 items-center gap-1.5 rounded-md border border-line px-2.5 text-xs font-medium text-ink-secondary transition-colors hover:border-line-strong hover:text-ink"
+                        className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-line px-2.5 text-xs font-medium text-ink-secondary transition-colors hover:border-line-strong hover:text-ink sm:mr-1"
                       >
                         {copiedId === record.id ? (
                           <>
-                            <Check className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+                            <Check className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-300" aria-hidden="true" />
                             <span>Copied</span>
                           </>
                         ) : (
                           <>
                             <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>Copy Markdown</span>
+                            <span>Copy</span>
                           </>
                         )}
                       </button>
-                      <span className="mr-1 text-xs text-ink-muted">Helpful?</span>
                       <button
                         type="button"
                         aria-label={`Rate answer to "${record.question}" helpful`}
@@ -756,11 +1065,19 @@ export function AskView({
                         onClick={() => onRateAnswer(record.id, 'down')}
                         className={`inline-flex h-8 w-8 items-center justify-center rounded-md border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-spruce ${
                           record.rating === 'down'
-                            ? 'border-red-300 bg-red-50 text-red-700'
+                            ? 'border-red-300 bg-red-50 text-red-700 dark:border-red-700 dark:bg-red-950/50 dark:text-red-300'
                             : 'border-line text-ink-muted hover:text-ink'
                         }`}
                       >
                         <ThumbsDown className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Delete answer to "${record.question}"`}
+                        onClick={() => onDeleteAnswer(record.id)}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-line text-ink-muted transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-700 dark:hover:border-red-700 dark:hover:bg-red-950/40 dark:hover:text-red-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-spruce"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>
                     </div>
                   </div>
@@ -810,9 +1127,43 @@ export function AskView({
                               </div>
                             </button>
                             {isOpen && (
-                              <p className="border-t border-line/80 px-3.5 py-3 text-sm leading-relaxed text-ink-secondary">
-                                {highlightQueryTerms(passage.text, record.question)}
-                              </p>
+                              <div className="border-t border-line/80 px-3.5 py-3">
+                                <p className="text-sm leading-relaxed text-ink-secondary">
+                                  {highlightQueryTerms(passage.text, record.question)}
+                                </p>
+                                <div className="mt-2 flex justify-end">
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      const quoteText = `"${passage.text}" (${passage.docTitle}, p. ${passage.pageNumber})`;
+                                      try {
+                                        await navigator.clipboard.writeText(quoteText);
+                                        setCopiedQuoteKey(passageKey);
+                                        setTimeout(() => {
+                                          setCopiedQuoteKey((cur) =>
+                                            cur === passageKey ? null : cur,
+                                          );
+                                        }, 1600);
+                                      } catch {
+                                        // ignore clipboard restrictions
+                                      }
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-ink-muted transition-colors hover:bg-surface hover:text-ink"
+                                  >
+                                    {copiedQuoteKey === passageKey ? (
+                                      <>
+                                        <Check className="h-3 w-3 text-emerald-700 dark:text-emerald-300" aria-hidden="true" />
+                                        <span>Quote copied</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Copy className="h-3 w-3" aria-hidden="true" />
+                                        <span>Copy quote</span>
+                                      </>
+                                    )}
+                                  </button>
+                                </div>
+                              </div>
                             )}
                           </div>
                         );

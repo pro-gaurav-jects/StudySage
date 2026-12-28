@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, Download, MessageSquare, Plus, RefreshCw, Trash2, XCircle } from 'lucide-react';
 import { SAMPLE_DOCUMENTS } from '../data/sampleNotes';
 import { runEvaluationSuite } from '../lib/evalSuite';
-import { formatRelativeDate, retrievePassages } from '../lib/rag';
+import { formatDuration, formatRelativeDate, retrievePassages } from '../lib/rag';
 import type { AppFeedback, EvalCase, PassageChunk, ServerMetricsSnapshot } from '../types';
 
 interface ArchitectureViewProps {
@@ -250,7 +250,7 @@ export function ArchitectureView({
                       {p.score.toFixed(3)}
                     </td>
                     <td className="py-2.5 pl-3 text-right text-xs font-medium">
-                      <span className={passes ? 'text-emerald-800' : 'text-red-800'}>
+                      <span className={passes ? 'text-emerald-800 dark:text-emerald-300' : 'text-red-800 dark:text-red-300'}>
                         {passes ? 'Cite' : 'Drop'}
                       </span>
                     </td>
@@ -315,6 +315,7 @@ export function ArchitectureView({
                 <th className="px-3 py-2">Expected</th>
                 <th className="px-3 py-2 text-right">Top score</th>
                 <th className="py-2 pl-3 text-right">Status</th>
+                <th className="w-8 py-2 pl-2" aria-label="Row actions" />
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
@@ -322,12 +323,12 @@ export function ArchitectureView({
                 <tr key={r.id}>
                   <td className="py-2.5 pr-3">
                     {r.passed ? (
-                      <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-800">
+                      <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-800 dark:text-emerald-300">
                         <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                         Pass
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-1 text-xs font-medium text-red-800">
+                      <span className="inline-flex items-center gap-1 text-xs font-medium text-red-800 dark:text-red-300">
                         <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
                         Fail
                       </span>
@@ -342,20 +343,20 @@ export function ArchitectureView({
                   <td className="px-3 py-2.5 text-right font-mono text-xs text-ink-secondary tabular-nums">
                     {r.topScore.toFixed(3)}
                   </td>
-                  <td className="py-2.5 pl-3 text-right text-xs text-ink-secondary">
-                    <span className="inline-flex items-center gap-2">
-                      <span>{r.actualStatus === 'refused' ? 'Refused' : `Cited p. ${r.topPage}`}</span>
-                      {r.isCustom && (
-                        <button
-                          type="button"
-                          onClick={() => onDeleteCustomEval(r.id)}
-                          aria-label={`Remove custom check ${r.question}`}
-                          className="rounded p-1 text-ink-muted hover:text-red-700"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        </button>
-                      )}
-                    </span>
+                  <td className="py-2.5 pl-3 text-right text-xs text-ink-secondary whitespace-nowrap">
+                    {r.actualStatus === 'refused' ? 'Refused' : `Cited p. ${r.topPage}`}
+                  </td>
+                  <td className="w-8 py-2.5 pl-2 text-right">
+                    {r.isCustom && (
+                      <button
+                        type="button"
+                        onClick={() => onDeleteCustomEval(r.id)}
+                        aria-label={`Remove custom check ${r.question}`}
+                        className="rounded p-1 text-ink-muted hover:text-red-700 dark:hover:text-red-300"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -455,7 +456,7 @@ export function ArchitectureView({
           </button>
         </form>
         {evalError && (
-          <p role="alert" className="mt-2 text-xs font-medium text-red-700">
+          <p role="alert" className="mt-2 text-xs font-medium text-red-700 dark:text-red-300">
             {evalError}
           </p>
         )}
@@ -481,7 +482,7 @@ export function ArchitectureView({
               format also supported).
             </p>
             {metricsError ? (
-              <p className="mt-4 text-sm text-amber-800">Metrics endpoint currently unreachable.</p>
+              <p className="mt-4 text-sm text-amber-800 dark:text-amber-300">Metrics endpoint currently unreachable.</p>
             ) : serverMetrics ? (
               <dl className="mt-4 grid grid-cols-2 gap-4 border-t border-line pt-4 text-xs sm:grid-cols-3">
                 <div>
@@ -517,7 +518,7 @@ export function ArchitectureView({
                 <div>
                   <dt className="text-ink-muted">Uptime</dt>
                   <dd className="mt-1 font-mono text-lg font-medium text-ink tabular-nums">
-                    {serverMetrics.uptimeSeconds}s
+                    {formatDuration(serverMetrics.uptimeSeconds)}
                   </dd>
                 </div>
               </dl>
@@ -583,12 +584,12 @@ export function ArchitectureView({
               />
             </div>
             {feedbackError && (
-              <p role="alert" className="text-xs font-medium text-red-700">
+              <p role="alert" className="text-xs font-medium text-red-700 dark:text-red-300">
                 {feedbackError}
               </p>
             )}
             {feedbackSent && (
-              <p role="status" className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-800">
+              <p role="status" className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-800 dark:text-emerald-300">
                 <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                 Feedback saved locally.
               </p>

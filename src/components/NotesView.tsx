@@ -1,14 +1,21 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  ArrowUpRight,
+  Check,
+  Copy,
   Download,
   FilePlus2,
+  Pencil,
   RotateCcw,
+  Search,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import { extractPdfPages } from '../lib/pdfExtract';
 import {
   buildDocumentSummary,
+  buildStudyGuideQuestions,
   chunkDocument,
   DAILY_UPLOAD_LIMIT,
   extractKeyTerms,
@@ -29,6 +36,8 @@ interface NotesViewProps {
   ) => string | null;
   onToggleDocument: (docId: string) => void;
   onDeleteDocument: (docId: string) => void;
+  onRenameDocument: (docId: string, newTitle: string) => void;
+  onAskQuestion: (question: string) => void;
   onResetSamples: () => void;
   onExportBackup: () => void;
   onImportBackup: (documents: StudyDocument[], minRelevance?: number) => void;
@@ -42,6 +51,8 @@ export function NotesView({
   onAddDocument,
   onToggleDocument,
   onDeleteDocument,
+  onRenameDocument,
+  onAskQuestion,
   onResetSamples,
   onExportBackup,
   onImportBackup,
@@ -55,7 +66,12 @@ export function NotesView({
   const [formError, setFormError] = useState('');
   const [formSuccess, setFormSuccess] = useState('');
   const [isExtractingPdf, setIsExtractingPdf] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
+  const [chunkQuery, setChunkQuery] = useState('');
+  const [copiedSummary, setCopiedSummary] = useState(false);
   const [inspectedDocId, setInspectedDocId] = useState<string>(documents[0]?.id ?? '');
+  const [editingDocId, setEditingDocId] = useState<string | null>(null);
+  const [editingTitle, setEditingTitle] = useState('');
   const [inspectorTab, setInspectorTab] = useState<'chunks' | 'summary'>('chunks');
   const [confirmClearAll, setConfirmClearAll] = useState(false);
 
@@ -67,6 +83,15 @@ export function NotesView({
     [inspectedDoc],
   );
 
+  const filteredChunks = useMemo(() => {
+    const q = chunkQuery.trim().toLowerCase();
+    if (!q) return inspectedChunks;
+    return inspectedChunks.filter(
+      (chunk) =>
+        chunk.text.toLowerCase().includes(q) || `page ${chunk.pageNumber}`.includes(q),
+    );
+  }, [inspectedChunks, chunkQuery]);
+
   const keyTerms = useMemo(
     () => (inspectedDoc ? extractKeyTerms(inspectedDoc, 10) : []),
     [inspectedDoc],
@@ -74,6 +99,11 @@ export function NotesView({
 
   const docSummary = useMemo(
     () => (inspectedDoc ? buildDocumentSummary(inspectedDoc, 4) : []),
+    [inspectedDoc],
+  );
+
+  const studyQuestions = useMemo(
+    () => (inspectedDoc ? buildStudyGuideQuestions(inspectedDoc, 4) : []),
     [inspectedDoc],
   );
 
@@ -106,13 +136,9 @@ export function NotesView({
     setFormSuccess(`Indexed "${trimmedTitle}" and added it to your active notes.`);
   };
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const processUploadedFile = async (file: File) => {
     setFormError('');
     setFormSuccess('');
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-
     const lower = file.name.toLowerCase();
     if (lower.endsWith('.pdf')) {
       setIsExtractingPdf(true);
@@ -157,6 +183,39 @@ export function NotesView({
       return;
     }
     setFormSuccess(`Uploaded and indexed "${file.name}".`);
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await processUploadedFile(file);
+  };
+
+  const handleDropFile = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDragging(false);
+    const file = e.dataTransfer.files?.[0];
+    if (!file) return;
+    await processUploadedFile(file);
+  };
+
+  const handleCopySummary = async () => {
+    if (!inspectedDoc) return;
+    const lines = [
+      `## Study Summary: ${inspectedDoc.title}`,
+      '',
+      ...docSummary.map((item) => `- ${item.text} (p. ${item.pageNumber})`),
+      '',
+      `Key terms: ${keyTerms.map((t) => `${t.term} (${t.count})`).join(', ')}`,
+    ];
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      setCopiedSummary(true);
+      setTimeout(() => setCopiedSummary(false), 1800);
+    } catch {
+      // ignore clipboard errors in restricted frames
+    }
   };
 
   const handleImportChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -260,10 +319,23 @@ export function NotesView({
             </div>
           </div>
 
-          <p className="mt-2 text-xs text-ink-muted">
-            Files are parsed locally in your browser (up to 10 MB / 60 pages). Scanned image-only
-            PDFs without selectable text are rejected honestly.
-          </p>
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              if (!isDragging) setIsDragging(true);
+            }}
+            onDragLeave={() => setIsDragging(false)}
+            onDrop={(e) => void handleDropFile(e)}
+            className={`mt-4 rounded-lg border border-dashed px-4 py-3.5 text-center text-xs transition-colors ${
+              isDragging
+                ? 'border-spruce bg-spruce-soft text-spruce'
+                : 'border-line-strong bg-surface-subtle/60 text-ink-muted'
+            }`}
+          >
+            {isExtractingPdf
+              ? 'Extracting text from PDF...'
+              : 'Drag and drop a .pdf, .md, or .txt file here (up to 10 MB / 60 pages). Scanned image-only PDFs are rejected honestly.'}
+          </div>
 
           <form onSubmit={handlePasteSubmit} className="mt-5 space-y-4">
             <div>
@@ -301,12 +373,12 @@ export function NotesView({
             </div>
 
             {formError && (
-              <p role="alert" className="text-xs font-medium text-red-700">
+              <p role="alert" className="text-xs font-medium text-red-700 dark:text-red-300">
                 {formError}
               </p>
             )}
             {formSuccess && (
-              <p role="status" className="text-xs font-medium text-emerald-800">
+              <p role="status" className="text-xs font-medium text-emerald-800 dark:text-emerald-300">
                 {formSuccess}
               </p>
             )}
@@ -348,7 +420,7 @@ export function NotesView({
               <button
                 type="button"
                 onClick={() => setConfirmClearAll(true)}
-                className="font-medium text-red-700 underline underline-offset-4 hover:text-red-800"
+                className="font-medium text-red-700 underline underline-offset-4 hover:text-red-800 dark:text-red-300 dark:hover:text-red-200"
               >
                 Delete all local data
               </button>
@@ -401,13 +473,52 @@ export function NotesView({
                             />
                           </td>
                           <td className="px-2 py-3">
-                            <button
-                              type="button"
-                              onClick={() => setInspectedDocId(doc.id)}
-                              className="block max-w-[260px] truncate text-left font-medium text-ink hover:text-spruce"
-                            >
-                              {doc.title}
-                            </button>
+                            {editingDocId === doc.id ? (
+                              <form
+                                onSubmit={(e) => {
+                                  e.preventDefault();
+                                  onRenameDocument(doc.id, editingTitle);
+                                  setEditingDocId(null);
+                                }}
+                                className="flex items-center gap-1.5"
+                              >
+                                <input
+                                  type="text"
+                                  value={editingTitle}
+                                  autoFocus
+                                  maxLength={120}
+                                  onChange={(e) => setEditingTitle(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Escape') setEditingDocId(null);
+                                  }}
+                                  aria-label="New document title"
+                                  className="w-44 rounded border border-spruce bg-surface px-2 py-0.5 text-sm text-ink focus:outline-none"
+                                />
+                                <button
+                                  type="submit"
+                                  aria-label="Save title"
+                                  className="rounded p-1 text-emerald-700 hover:bg-surface-subtle dark:text-emerald-300"
+                                >
+                                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label="Cancel rename"
+                                  onClick={() => setEditingDocId(null)}
+                                  className="rounded p-1 text-ink-muted hover:bg-surface-subtle"
+                                >
+                                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                                </button>
+                              </form>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setInspectedDocId(doc.id)}
+                                className="block max-w-[260px] truncate text-left font-medium text-ink hover:text-spruce"
+                              >
+                                {doc.title}
+                              </button>
+                            )}
                             <span className="font-mono text-[11px] text-ink-muted">
                               {doc.filename}
                             </span>
@@ -422,14 +533,27 @@ export function NotesView({
                             {formatRelativeDate(doc.uploadedAt)}
                           </td>
                           <td className="py-3 pl-2 pr-5 text-right">
-                            <button
-                              type="button"
-                              onClick={() => onDeleteDocument(doc.id)}
-                              aria-label={`Delete ${doc.title}`}
-                              className="rounded p-1.5 text-ink-muted hover:bg-surface-subtle hover:text-red-700"
-                            >
-                              <Trash2 className="h-4 w-4" aria-hidden="true" />
-                            </button>
+                            <div className="inline-flex items-center gap-0.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingDocId(doc.id);
+                                  setEditingTitle(doc.title);
+                                }}
+                                aria-label={`Rename ${doc.title}`}
+                                className="rounded p-1.5 text-ink-muted hover:bg-surface-subtle hover:text-ink"
+                              >
+                                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onDeleteDocument(doc.id)}
+                                aria-label={`Delete ${doc.title}`}
+                                className="rounded p-1.5 text-ink-muted hover:bg-surface-subtle hover:text-red-700 dark:hover:text-red-300"
+                              >
+                                <Trash2 className="h-4 w-4" aria-hidden="true" />
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       );
@@ -472,32 +596,75 @@ export function NotesView({
                         : 'text-ink-muted hover:text-ink'
                     }`}
                   >
-                    Study summary
+                    Study guide
                   </button>
                 </div>
               </div>
 
               {inspectorTab === 'chunks' ? (
-                <div className="mt-4 max-h-[360px] space-y-3 overflow-y-auto pr-1">
-                  {inspectedChunks.map((chunk, idx) => (
-                    <div
-                      key={chunk.id}
-                      className="rounded-lg border border-line bg-surface-subtle/60 p-3.5"
-                    >
-                      <div className="flex items-center justify-between text-xs text-ink-muted tabular-nums">
-                        <span className="font-mono font-medium text-ink">Chunk {idx + 1}</span>
-                        <span className="font-mono">page {chunk.pageNumber}</span>
-                      </div>
-                      <p className="mt-1.5 text-sm leading-relaxed text-ink-secondary">
-                        {chunk.text}
+                <div className="mt-4 space-y-3">
+                  <div className="relative">
+                    <Search
+                      className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-muted"
+                      aria-hidden="true"
+                    />
+                    <input
+                      type="search"
+                      value={chunkQuery}
+                      onChange={(e) => setChunkQuery(e.target.value)}
+                      placeholder="Filter passages or page number..."
+                      aria-label="Filter indexed passages"
+                      className="w-full rounded-lg border border-line bg-surface py-1.5 pl-8 pr-3 text-xs text-ink placeholder:text-ink-muted focus:border-spruce focus:outline-none focus:ring-2 focus:ring-spruce/20"
+                    />
+                  </div>
+                  <div className="max-h-[340px] space-y-3 overflow-y-auto pr-1">
+                    {filteredChunks.length === 0 ? (
+                      <p className="rounded-lg border border-line bg-surface-subtle/60 p-4 text-center text-xs text-ink-muted">
+                        No passages match &ldquo;{chunkQuery}&rdquo;.
                       </p>
-                    </div>
-                  ))}
+                    ) : (
+                      filteredChunks.map((chunk) => (
+                        <div
+                          key={chunk.id}
+                          className="rounded-lg border border-line bg-surface-subtle/60 p-3.5"
+                        >
+                          <div className="flex items-center justify-between text-xs text-ink-muted tabular-nums">
+                            <span className="font-mono font-medium text-ink">
+                              Chunk {chunk.chunkIndex + 1}
+                            </span>
+                            <span className="font-mono">page {chunk.pageNumber}</span>
+                          </div>
+                          <p className="mt-1.5 text-sm leading-relaxed text-ink-secondary">
+                            {chunk.text}
+                          </p>
+                        </div>
+                      ))
+                    )}
+                  </div>
                 </div>
               ) : (
                 <div className="mt-4 space-y-5">
                   <div>
-                    <h4 className="text-xs font-semibold text-ink">Key sentences</h4>
+                    <div className="flex items-center justify-between gap-2">
+                      <h4 className="text-xs font-semibold text-ink">Key sentences</h4>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopySummary()}
+                        className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2 py-1 text-[11px] font-medium text-ink-secondary hover:border-line-strong hover:text-ink"
+                      >
+                        {copiedSummary ? (
+                          <>
+                            <Check className="h-3 w-3 text-emerald-700 dark:text-emerald-300" aria-hidden="true" />
+                            <span>Copied</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3 w-3" aria-hidden="true" />
+                            <span>Copy summary</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
                     <ul className="mt-2.5 space-y-2.5">
                       {docSummary.map((item, idx) => (
                         <li
@@ -524,6 +691,27 @@ export function NotesView({
                       ))}
                     </p>
                   </div>
+                  {studyQuestions.length > 0 && (
+                    <div>
+                      <h4 className="text-xs font-semibold text-ink">Practice exam questions</h4>
+                      <p className="mt-1 text-xs text-ink-muted">
+                        Click any question to answer it directly in Ask with cited passages.
+                      </p>
+                      <div className="mt-2.5 space-y-2">
+                        {studyQuestions.map((q) => (
+                          <button
+                            key={q}
+                            type="button"
+                            onClick={() => onAskQuestion(q)}
+                            className="flex w-full items-center justify-between gap-3 rounded-lg border border-line bg-surface-subtle/60 px-3.5 py-2.5 text-left text-sm text-ink transition-colors hover:border-spruce-border hover:bg-spruce-soft"
+                          >
+                            <span>{q}</span>
+                            <ArrowUpRight className="h-4 w-4 shrink-0 text-spruce" aria-hidden="true" />
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

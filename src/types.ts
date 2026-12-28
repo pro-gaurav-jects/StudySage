@@ -61,6 +61,7 @@ export interface AnswerRecord {
   createdAt: string;
   rating?: 'up' | 'down';
   latencyMs?: number;
+  pinned?: boolean;
 }
 
 export interface QuizCard {

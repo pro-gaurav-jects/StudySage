@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { AskView } from './components/AskView';
 import { ArchitectureView } from './components/ArchitectureView';
 import { NotesView } from './components/NotesView';
@@ -9,6 +10,7 @@ import {
   buildExtractiveAnswer,
   buildIndex,
   chunkDocument,
+  computeDocumentFingerprint,
   countWords,
   DAILY_QUESTION_LIMIT,
   DAILY_UPLOAD_LIMIT,
@@ -39,6 +41,7 @@ const STORAGE_KEYS = {
   provider: 'studysage.provider.v1',
   threshold: 'studysage.threshold.v1',
   customEvals: 'studysage.customEvals.v1',
+  theme: 'studysage.theme.v1',
 };
 
 const DEFAULT_PROVIDERS: ProviderInfo[] = [
@@ -95,6 +98,15 @@ function loadJson<T>(key: string, fallback: T): T {
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('ask');
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    try {
+      const saved = window.localStorage.getItem(STORAGE_KEYS.theme);
+      if (saved === 'dark' || saved === 'light') return saved;
+      return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    } catch {
+      return 'light';
+    }
+  });
   const [documents, setDocuments] = useState<StudyDocument[]>(() =>
     loadJson<StudyDocument[]>(STORAGE_KEYS.docs, SAMPLE_DOCUMENTS),
   );
@@ -133,6 +145,15 @@ export default function App() {
   } | null>(null);
   const streamAbortRef = useRef<AbortController | null>(null);
   const [askError, setAskError] = useState<{ message: string; question: string } | null>(null);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.theme, theme);
+    } catch {
+      // ignore
+    }
+  }, [theme]);
 
   useEffect(() => {
     try {
@@ -231,8 +252,20 @@ export default function App() {
     );
   };
 
+  const handleToggleAllDocuments = (enable: boolean) => {
+    setDocuments((prev) => prev.map((doc) => ({ ...doc, enabled: enable })));
+  };
+
   const handleDeleteDocument = (docId: string) => {
     setDocuments((prev) => prev.filter((doc) => doc.id !== docId));
+  };
+
+  const handleRenameDocument = (docId: string, newTitle: string) => {
+    const cleaned = newTitle.trim().slice(0, 120);
+    if (!cleaned) return;
+    setDocuments((prev) =>
+      prev.map((doc) => (doc.id === docId ? { ...doc, title: cleaned } : doc)),
+    );
   };
 
   const handleAddDocument = (
@@ -249,6 +282,11 @@ export default function App() {
       typeof textOrPages === 'string' ? parseTextIntoPages(textOrPages) : textOrPages;
     if (pages.length === 0) {
       return 'Could not extract any readable text from that input.';
+    }
+    const fingerprint = computeDocumentFingerprint(pages);
+    const duplicate = documents.find((doc) => computeDocumentFingerprint(doc.pages) === fingerprint);
+    if (duplicate) {
+      return `Those notes match "${duplicate.title}" which is already indexed.`;
     }
     const fullText = pages.map((p) => p.text).join(' ');
     const newDoc: StudyDocument = {
@@ -278,6 +316,10 @@ export default function App() {
 
   const handleClearHistory = () => {
     setHistory([]);
+  };
+
+  const handleDeleteAnswer = (answerId: string) => {
+    setHistory((prev) => prev.filter((item) => item.id !== answerId));
   };
 
   const handleExportBackup = () => {
@@ -524,6 +566,17 @@ export default function App() {
     );
   };
 
+  const handleTogglePinAnswer = (answerId: string) => {
+    setHistory((prev) =>
+      prev.map((item) => (item.id === answerId ? { ...item, pinned: !item.pinned } : item)),
+    );
+  };
+
+  const handleAskFromStudyGuide = (question: string) => {
+    setActiveTab('ask');
+    void handleAsk(question);
+  };
+
   const handleGenerateQuiz = () => {
     const cards = generateQuizCards(chunkIndex, 6);
     setQuizCards(cards);
@@ -548,9 +601,12 @@ export default function App() {
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         onOpenUpload={() => setActiveTab('notes')}
+        theme={theme}
+        onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
       />
 
       <main className="flex-1">
+        <ErrorBoundary onResetSamples={handleResetSamples}>
         {activeTab === 'ask' && (
           <AskView
             documents={documents}
@@ -558,11 +614,14 @@ export default function App() {
             selectedProvider={selectedProvider}
             onSelectProvider={setSelectedProvider}
             onToggleDocument={handleToggleDocument}
+            onToggleAllDocuments={handleToggleAllDocuments}
             onDeleteDocument={handleDeleteDocument}
             onOpenUpload={() => setActiveTab('notes')}
             history={history}
             onAsk={handleAsk}
             onRateAnswer={handleRateAnswer}
+            onTogglePinAnswer={handleTogglePinAnswer}
+            onDeleteAnswer={handleDeleteAnswer}
             onClearHistory={handleClearHistory}
             isAsking={isAsking}
             streamingState={streamingState}
@@ -591,6 +650,8 @@ export default function App() {
             onAddDocument={handleAddDocument}
             onToggleDocument={handleToggleDocument}
             onDeleteDocument={handleDeleteDocument}
+            onRenameDocument={handleRenameDocument}
+            onAskQuestion={handleAskFromStudyGuide}
             onResetSamples={handleResetSamples}
             onExportBackup={handleExportBackup}
             onImportBackup={handleImportBackup}
@@ -610,6 +671,7 @@ export default function App() {
             onSubmitFeedback={handleSubmitFeedback}
           />
         )}
+        </ErrorBoundary>
       </main>
 
       <footer className="border-t border-line bg-surface">

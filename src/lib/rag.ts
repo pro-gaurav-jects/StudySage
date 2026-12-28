@@ -569,3 +569,85 @@ export function formatQuizCardsCsv(cards: QuizCard[]): string {
   return rows.join('\n');
 }
 
+/**
+ * Deterministic normalized content fingerprint for duplicate document detection.
+ */
+export function computeDocumentFingerprint(pages: Pick<DocumentPage, 'text'>[]): string {
+  const normalized = pages
+    .map((p) => p.text)
+    .join(' ')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+  const hashA = fnv1aHash(normalized).toString(16).padStart(8, '0');
+  const hashB = fnv1aHash(`${normalized.length}:${normalized.slice(0, 240)}:${normalized.slice(-240)}`)
+    .toString(16)
+    .padStart(8, '0');
+  return `${hashA}-${hashB}-${normalized.length}`;
+}
+
+/**
+ * Exports a full Q&A study session as a single Markdown document.
+ */
+export function formatHistoryMarkdown(
+  records: Array<{
+    question: string;
+    answer: string;
+    citations: ScoredPassage[];
+    status: string;
+    createdAt: string;
+  }>,
+): string {
+  const header = [
+    '# StudySage Study Session',
+    '',
+    `Exported ${records.length} ${records.length === 1 ? 'answer' : 'answers'}.`,
+    '',
+    '---',
+  ];
+  const sections = records.map((record) => {
+    const block = formatAnswerMarkdown(record);
+    return `${block}\n\n_Status: ${record.status}_`;
+  });
+  return [...header, '', sections.join('\n\n---\n\n')].join('\n');
+}
+
+/**
+ * Formats seconds into compact human-readable uptime (e.g. "42s", "3m 12s", "2h 05m").
+ */
+export function formatDuration(totalSeconds: number): string {
+  const s = Math.max(0, Math.floor(totalSeconds));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  const remS = s % 60;
+  if (m < 60) return `${m}m ${String(remS).padStart(2, '0')}s`;
+  const h = Math.floor(m / 60);
+  const remM = m % 60;
+  return `${h}h ${String(remM).padStart(2, '0')}m`;
+}
+
+/**
+ * Generates targeted study-guide exam questions directly from a document's top key terms.
+ */
+export function buildStudyGuideQuestions(
+  doc: Pick<StudyDocument, 'title' | 'pages'>,
+  maxQuestions = 4,
+): string[] {
+  const terms = extractKeyTerms(doc, 10);
+  const templates = [
+    (t: string) => `What role does ${t} play according to ${doc.title}?`,
+    (t: string) => `How do these notes explain or define ${t}?`,
+    (t: string) => `Why is ${t} important in the context of ${doc.title}?`,
+    (t: string) => `Summarize the key facts about ${t} from this document.`,
+  ];
+
+  const questions: string[] = [];
+  for (let i = 0; i < Math.min(terms.length, maxQuestions); i++) {
+    questions.push(templates[i % templates.length](terms[i].term));
+  }
+  return questions;
+}
+
+
+
+
