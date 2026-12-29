@@ -143,3 +143,83 @@ export async function withRetry<T>(
   }
   throw lastError;
 }
+
+export type EnhanceMode = 'polish' | 'exam-notes' | 'simplify' | 'custom';
+
+export function validateEnhancePayload(raw: unknown):
+  | {
+      ok: true;
+      title: string;
+      content: string;
+      mode: EnhanceMode;
+      instruction: string;
+    }
+  | { ok: false; error: string } {
+  if (!raw || typeof raw !== 'object') {
+    return { ok: false, error: 'Request body must be a JSON object.' };
+  }
+  const body = raw as Record<string, unknown>;
+  const rawTitle = typeof body.title === 'string' ? body.title.trim() : '';
+  const title = (rawTitle || 'Untitled Notes').slice(0, 160);
+
+  const rawContent = typeof body.content === 'string' ? body.content.trim() : '';
+  if (rawContent.length < 20) {
+    return {
+      ok: false,
+      error: 'Provide at least 20 characters of document text to enhance.',
+    };
+  }
+  const content = rawContent.slice(0, 48_000);
+
+  const mode = body.mode;
+  if (mode !== 'polish' && mode !== 'exam-notes' && mode !== 'simplify' && mode !== 'custom') {
+    return { ok: false, error: 'Unsupported enhancement mode.' };
+  }
+
+  const instruction =
+    typeof body.instruction === 'string' ? body.instruction.trim().slice(0, 600) : '';
+  if (mode === 'custom' && instruction.length < 4) {
+    return {
+      ok: false,
+      error: 'Enter an editing instruction (at least 4 characters) for custom mode.',
+    };
+  }
+
+  return { ok: true, title, content, mode, instruction };
+}
+
+export type MindMapStyle = 'overview' | 'exam-prep' | 'process';
+
+export function validateMindMapPayload(raw: unknown):
+  | {
+      ok: true;
+      title: string;
+      content: string;
+      style: MindMapStyle;
+      focus: string;
+    }
+  | { ok: false; error: string } {
+  if (!raw || typeof raw !== 'object') {
+    return { ok: false, error: 'Request body must be a JSON object.' };
+  }
+  const body = raw as Record<string, unknown>;
+  const rawTitle = typeof body.title === 'string' ? body.title.trim() : '';
+  const title = (rawTitle || 'Untitled Notes').slice(0, 160);
+
+  const rawContent = typeof body.content === 'string' ? body.content.trim() : '';
+  if (rawContent.length < 20) {
+    return {
+      ok: false,
+      error: 'Provide at least 20 characters of document text to build a mind map.',
+    };
+  }
+  const content = rawContent.slice(0, 48_000);
+
+  const rawStyle = body.style ?? 'overview';
+  if (rawStyle !== 'overview' && rawStyle !== 'exam-prep' && rawStyle !== 'process') {
+    return { ok: false, error: 'Unsupported mind map style.' };
+  }
+
+  const focus = typeof body.focus === 'string' ? body.focus.trim().slice(0, 300) : '';
+  return { ok: true, title, content, style: rawStyle, focus };
+}

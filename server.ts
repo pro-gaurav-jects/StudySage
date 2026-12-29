@@ -14,10 +14,13 @@ import {
   rewriteOnlineSourceUrl,
   validateOnlineUrl,
 } from './src/lib/onlineImport.ts';
+import { normalizeMindMapData } from './src/lib/mindMap.ts';
 import {
   extractCited,
   SlidingWindowRateLimiter,
   validateAskPayload,
+  validateEnhancePayload,
+  validateMindMapPayload,
   withRetry,
 } from './src/lib/serverUtils.ts';
 
@@ -220,6 +223,11 @@ async function createApp() {
       }
     });
     next();
+  });
+
+  app.get('/favicon.ico', (_req: Request, res: Response) => {
+    res.type('image/svg+xml');
+    res.sendFile(path.join(__dirname, 'public', 'favicon.svg'));
   });
 
   app.get('/api/health', (_req: Request, res: Response) => {
@@ -546,6 +554,261 @@ async function createApp() {
     }
   });
 
+  app.post('/api/notes/enhance', async (req: Request, res: Response) => {
+    const validated = validateEnhancePayload(req.body);
+    if (!validated.ok) {
+      res.status(400).json({ error: validated.error });
+      return;
+    }
+
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    const decision = limiter.check(clientIp);
+    res.setHeader('RateLimit-Limit', String(RATE_LIMIT_PER_MINUTE));
+    res.setHeader('RateLimit-Remaining', String(decision.remaining));
+    res.setHeader('RateLimit-Reset', String(Math.ceil((decision.resetAtMs - Date.now()) / 1000)));
+    if (!decision.allowed) {
+      metrics.rateLimitedTotal++;
+      res.status(429).json({
+        error: `Rate limit exceeded (${RATE_LIMIT_PER_MINUTE} requests per minute). Please wait a moment before enhancing again.`,
+      });
+      return;
+    }
+
+    if (!ai) {
+      res.status(503).json({
+        error: 'AI note enhancement requires Google Gemini on the server.',
+      });
+      return;
+    }
+
+    const { title, content, mode, instruction } = validated;
+    const modeDirective =
+      mode === 'polish'
+        ? 'Fix grammar, spelling, and awkward phrasing; organize into clear sections with descriptive headings and concise paragraphs while preserving every technical fact.'
+        : mode === 'exam-notes'
+          ? 'Reorganize into high-yield exam revision notes with clear section headings, bolded key terms, key formulas/mechanisms, and concise bullet takeaways for quick recall.'
+          : mode === 'simplify'
+            ? 'Rewrite dense or overly technical passages in plain, intuitive language suitable for fast study review, keeping all accurate facts and examples clear.'
+            : `Follow the user editing instruction closely while keeping the notes accurate and cleanly structured: "${instruction}".`;
+
+    const extraNotes =
+      mode !== 'custom' && instruction
+        ? `\nAdditional user guidance: ${instruction}`
+        : '';
+
+    const enhanceSystemPrompt =
+      'You are StudySage PDF Editor, an expert academic editor. Enhance and restructure the provided study document without inventing unsupported facts. Return clean JSON matching the requested schema. Inside editedText, format with clean Markdown headings (#, ##) and bullet points (- ) ready for reading, editing, and PDF export.';
+
+    const userInput = `Original document title: ${title}\nEnhancement goal: ${modeDirective}${extraNotes}\n\nDocument content:\n${content}`;
+
+    try {
+      const enhanced = await withRetry(async () => {
+        const interaction = await ai.interactions.create({
+          model: 'gemini-helium',
+          system_instruction: enhanceSystemPrompt,
+          input: userInput,
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                enhancedTitle: {
+                  type: 'string',
+                  description: 'Clear, refined title for the enhanced PDF document.',
+                },
+                summary: {
+                  type: 'string',
+                  description: '2-3 sentence overview of the document and improvements made.',
+                },
+                editedText: {
+                  type: 'string',
+                  description:
+                    'Complete enhanced document text using # / ## headings and - bullet points.',
+                },
+              },
+              required: ['enhancedTitle', 'summary', 'editedText'],
+            },
+          },
+        });
+        const rawText = (interaction.output_text ?? '').trim();
+        if (!rawText) throw new Error('Gemini returned an empty response');
+        const stripped = rawText
+          .replace(/^```json\s*/i, '')
+          .replace(/^```\s*/i, '')
+          .replace(/```$/i, '')
+          .trim();
+        let parsed: {
+          enhancedTitle?: string;
+          summary?: string;
+          editedText?: string;
+        };
+        try {
+          parsed = JSON.parse(stripped) as typeof parsed;
+        } catch {
+          const startIdx = stripped.indexOf('{');
+          const endIdx = stripped.lastIndexOf('}');
+          if (startIdx === -1 || endIdx <= startIdx) {
+            throw new Error('Gemini returned malformed JSON');
+          }
+          parsed = JSON.parse(stripped.slice(startIdx, endIdx + 1)) as typeof parsed;
+        }
+        if (!parsed.editedText || !parsed.editedText.trim()) {
+          throw new Error('Enhanced output was missing editedText');
+        }
+        return {
+          enhancedTitle: (parsed.enhancedTitle ?? title).trim() || title,
+          summary: (parsed.summary ?? '').trim(),
+          editedText: parsed.editedText.trim(),
+        };
+      }, 2, 300);
+
+      res.json(enhanced);
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'AI enhancement failed';
+      logJson('warn', { event: 'notes_enhance_error', error: message });
+      res.status(502).json({
+        error: 'Could not enhance that document with AI right now. Please try again in a moment.',
+      });
+    }
+  });
+
+  app.post('/api/notes/mindmap', async (req: Request, res: Response) => {
+    const validated = validateMindMapPayload(req.body);
+    if (!validated.ok) {
+      res.status(400).json({ error: validated.error });
+      return;
+    }
+
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    const decision = limiter.check(clientIp);
+    res.setHeader('RateLimit-Limit', String(RATE_LIMIT_PER_MINUTE));
+    res.setHeader('RateLimit-Remaining', String(decision.remaining));
+    res.setHeader('RateLimit-Reset', String(Math.ceil((decision.resetAtMs - Date.now()) / 1000)));
+    if (!decision.allowed) {
+      metrics.rateLimitedTotal++;
+      res.status(429).json({
+        error: `Rate limit exceeded (${RATE_LIMIT_PER_MINUTE} requests per minute). Please wait a moment before generating another mind map.`,
+      });
+      return;
+    }
+
+    if (!ai) {
+      res.status(503).json({
+        error: 'AI mind map generation requires Google Gemini on the server.',
+      });
+      return;
+    }
+
+    const { title, content, style, focus } = validated;
+    const styleDirective =
+      style === 'exam-prep'
+        ? 'Focus on high-yield exam concepts, distinctions, definitions, formulas, and common pitfalls worth memorizing.'
+        : style === 'process'
+          ? 'Organize concepts around cause-and-effect relationships, step-by-step mechanisms, inputs/outputs, and how parts interact.'
+          : 'Organize the material into clear conceptual pillars from foundational ideas to supporting details so a student grasps the big picture effortlessly.';
+
+    const focusClause = focus ? `\nStudent focus request: ${focus}` : '';
+    const mindMapSystemPrompt =
+      'You are StudySage Concept Architect. Transform the study notes into a clear, hierarchical concept mind map grounded strictly in the provided document. Keep branch labels (2 to 5 words) and leaf labels (2 to 5 words) punchy so they read cleanly inside a diagram, and put rich plain-English explanations inside summary and detail fields. Return 4 to 6 main branches, each with 2 to 4 child concepts.';
+
+    const userInput = `Document title: ${title}\nMind map style: ${styleDirective}${focusClause}\n\nDocument content:\n${content}`;
+
+    try {
+      const mindMap = await withRetry(async () => {
+        const interaction = await ai.interactions.create({
+          model: 'gemini-helium',
+          system_instruction: mindMapSystemPrompt,
+          input: userInput,
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                rootTitle: {
+                  type: 'string',
+                  description: 'Short 2 to 6 word central topic title at the center of the mind map.',
+                },
+                coreThesis: {
+                  type: 'string',
+                  description: '1 to 2 plain-English sentences summarizing the core idea of the entire document.',
+                },
+                branches: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      label: {
+                        type: 'string',
+                        description: 'Concise 2 to 5 word main branch heading.',
+                      },
+                      summary: {
+                        type: 'string',
+                        description: '1 to 2 sentence explanation of how this branch relates to the main topic.',
+                      },
+                      children: {
+                        type: 'array',
+                        items: {
+                          type: 'object',
+                          properties: {
+                            label: {
+                              type: 'string',
+                              description: 'Concise 2 to 5 word sub-concept node label.',
+                            },
+                            detail: {
+                              type: 'string',
+                              description: 'Clear 1 to 2 sentence explanation or example grounded in the notes.',
+                            },
+                          },
+                          required: ['label', 'detail'],
+                        },
+                      },
+                    },
+                    required: ['label', 'summary', 'children'],
+                  },
+                },
+              },
+              required: ['rootTitle', 'coreThesis', 'branches'],
+            },
+          },
+        });
+
+        const rawText = (interaction.output_text ?? '').trim();
+        if (!rawText) throw new Error('Gemini returned an empty mind map response');
+        const stripped = rawText
+          .replace(/^```json\s*/i, '')
+          .replace(/^```\s*/i, '')
+          .replace(/```$/i, '')
+          .trim();
+
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(stripped);
+        } catch {
+          const startIdx = stripped.indexOf('{');
+          const endIdx = stripped.lastIndexOf('}');
+          if (startIdx === -1 || endIdx <= startIdx) {
+            throw new Error('Gemini returned malformed mind map JSON');
+          }
+          parsed = JSON.parse(stripped.slice(startIdx, endIdx + 1));
+        }
+
+        return normalizeMindMapData(parsed, title);
+      }, 2, 300);
+
+      res.json({ mindMap });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Mind map generation failed';
+      logJson('warn', { event: 'notes_mindmap_error', error: message });
+      res.status(502).json({
+        error: 'Could not generate a mind map with AI right now. Please try again in a moment.',
+      });
+    }
+  });
+
   async function fetchSafeExternal(
     rawUrl: string,
     maxBytes: number,
@@ -837,6 +1100,10 @@ async function createApp() {
     next(err);
   });
 
+  app.use('/api/*', (_req: Request, res: Response) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
+
   if (process.env.NODE_ENV === 'production') {
     const distPath = path.resolve(__dirname, 'dist');
     app.use(express.static(distPath));
@@ -866,6 +1133,9 @@ async function createApp() {
 }
 
 createApp().catch((err) => {
-  console.error('Failed to start server:', err);
+  logJson('error', {
+    event: 'server_start_failed',
+    error: err instanceof Error ? err.message : String(err),
+  });
   process.exit(1);
 });

@@ -304,6 +304,7 @@ html.dark .thick-glass-btn-active:hover,
   -webkit-user-select: none;
   -ms-user-select: none;
   -webkit-appearance: none;
+  appearance: none;
   background-color: #ffffff;
   background-image: none;
   border: 1px solid #747775;

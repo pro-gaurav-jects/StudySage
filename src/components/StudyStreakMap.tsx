@@ -308,36 +308,34 @@ export function MiniStreakDots({ activityLog, todayIso, onExpand }: MiniStreakDo
         type="button"
         onClick={onExpand}
         aria-label="Open full study streak calendar"
-        className="mt-3 w-full rounded-lg border border-line bg-surface p-3 text-left transition-colors hover:border-spruce-border focus:outline-none focus-visible:ring-2 focus-visible:ring-spruce"
+        className="mt-3 flex w-full items-center justify-between gap-2 rounded-lg border border-line bg-surface p-3 text-left transition-colors hover:border-spruce-border focus:outline-none focus-visible:ring-2 focus-visible:ring-spruce"
       >
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            {grid.weeks.map((week, wIdx) => (
-              <div key={wIdx} className="grid grid-rows-7 gap-[4px]">
-                {week.map((cell) => {
-                  if (cell.isFuture) {
-                    return <span key={cell.iso} className="h-[8px] w-[8px] rounded-full opacity-0" />;
-                  }
-                  return (
-                    <span
-                      key={cell.iso}
-                      title={`${cell.label}: ${cell.count} actions`}
-                      className={`h-[8px] w-[8px] rounded-full ${DOT_LEVEL_CLASSES[cell.level]} ${
-                        cell.isToday ? 'ring-1 ring-spruce ring-offset-1 ring-offset-surface' : ''
-                      }`}
-                    />
-                  );
-                })}
-              </div>
-            ))}
-          </div>
+        <span className="flex items-center gap-2">
+          {grid.weeks.map((week, wIdx) => (
+            <span key={wIdx} className="grid grid-rows-7 gap-[4px]">
+              {week.map((cell) => {
+                if (cell.isFuture) {
+                  return <span key={cell.iso} className="h-[8px] w-[8px] rounded-full opacity-0" />;
+                }
+                return (
+                  <span
+                    key={cell.iso}
+                    title={`${cell.label}: ${cell.count} actions`}
+                    className={`h-[8px] w-[8px] rounded-full ${DOT_LEVEL_CLASSES[cell.level]} ${
+                      cell.isToday ? 'ring-1 ring-spruce ring-offset-1 ring-offset-surface' : ''
+                    }`}
+                  />
+                );
+              })}
+            </span>
+          ))}
+        </span>
 
-          <div className="text-right text-[11px] leading-snug text-ink-muted tabular-nums">
-            <p className="font-mono font-semibold text-ink">{grid.activeDays}d</p>
-            <p>active</p>
-            <p className="mt-1 font-mono text-[10px]">5 wks</p>
-          </div>
-        </div>
+        <span className="block text-right text-[11px] leading-snug text-ink-muted tabular-nums">
+          <span className="block font-mono font-semibold text-ink">{grid.activeDays}d</span>
+          <span className="block">active</span>
+          <span className="mt-1 block font-mono text-[10px]">5 wks</span>
+        </span>
       </button>
     </section>
   );

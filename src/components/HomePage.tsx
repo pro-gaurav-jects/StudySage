@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   ArrowDown,
   ArrowRight,
@@ -16,7 +16,10 @@ import {
 import { formatRelativeDate } from '../lib/rag';
 import { clampScrollProgress } from '../lib/studentStory';
 import type { AppFeedback } from '../types';
-import { StudentStoryCanvas } from './StudentStoryCanvas';
+
+const StudentStoryCanvas = lazy(() =>
+  import('./StudentStoryCanvas').then((m) => ({ default: m.StudentStoryCanvas })),
+);
 
 interface HomePageProps {
   isAuthenticated: boolean;
@@ -173,7 +176,7 @@ export function HomePage({
             version="1.1"
             xmlns="http://www.w3.org/2000/svg"
             viewBox="0 0 48 48"
-            style={{ display: 'block' }}
+            className="block"
             aria-hidden="true"
           >
             <path
@@ -198,7 +201,7 @@ export function HomePage({
         <span className="gsi-material-button-contents">
           {isSigningIn ? 'Signing in with Google...' : 'Sign in with Google'}
         </span>
-        <span style={{ display: 'none' }}>Sign in with Google</span>
+        <span className="hidden">Sign in with Google</span>
       </div>
     </button>
   );
@@ -284,7 +287,20 @@ export function HomePage({
       <div id="top" ref={storyTrackRef} className="relative">
         {/* Sticky 3D Galaxy + Articulated Student Viewport */}
         <div className="sticky top-16 h-[calc(100vh-4rem)] w-full overflow-hidden">
-          <StudentStoryCanvas scrollProgress={scrollProgress} />
+          <Suspense
+            fallback={
+              <div
+                aria-hidden="true"
+                className="h-full w-full bg-[#050811]"
+                style={{
+                  background:
+                    'radial-gradient(ellipse 60% 55% at 68% 45%, rgba(45, 212, 191, 0.16), transparent 65%), radial-gradient(ellipse 50% 45% at 28% 70%, rgba(99, 102, 241, 0.14), transparent 70%), linear-gradient(180deg, #050811 0%, #091021 100%)',
+                }}
+              />
+            }
+          >
+            <StudentStoryCanvas scrollProgress={scrollProgress} />
+          </Suspense>
 
           {/* Ultra-light contrast scrim on desktop left; clear on mobile so the 3D student shows cleanly behind glass cards */}
           <div

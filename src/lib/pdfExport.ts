@@ -253,3 +253,165 @@ export async function downloadQaHistoryPdf(
 
   doc.save(filename);
 }
+
+export interface EnhancedPdfBlock {
+  kind: 'h1' | 'h2' | 'bullet' | 'paragraph';
+  text: string;
+}
+
+export function parseEnhancedPdfBlocks(rawBody: string): EnhancedPdfBlock[] {
+  const lines = rawBody.replace(/\r\n/g, '\n').split('\n');
+  const blocks: EnhancedPdfBlock[] = [];
+  let paraBuf: string[] = [];
+
+  const flushParagraph = () => {
+    if (paraBuf.length === 0) return;
+    const joined = sanitizePdfText(paraBuf.join(' ').replace(/\*\*(.+?)\*\*/g, '$1'));
+    if (joined) blocks.push({ kind: 'paragraph', text: joined });
+    paraBuf = [];
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) {
+      flushParagraph();
+      continue;
+    }
+    if (/^#{1}\s+/.test(line)) {
+      flushParagraph();
+      const text = sanitizePdfText(line.replace(/^#\s+/, '').replace(/\*\*(.+?)\*\*/g, '$1'));
+      if (text) blocks.push({ kind: 'h1', text });
+      continue;
+    }
+    if (/^#{2,6}\s+/.test(line)) {
+      flushParagraph();
+      const text = sanitizePdfText(line.replace(/^#{2,6}\s+/, '').replace(/\*\*(.+?)\*\*/g, '$1'));
+      if (text) blocks.push({ kind: 'h2', text });
+      continue;
+    }
+    if (/^[-*•]\s+/.test(line) || /^\d+\.\s+/.test(line)) {
+      flushParagraph();
+      const cleaned = line
+        .replace(/^[-*•]\s+/, '')
+        .replace(/\*\*(.+?)\*\*/g, '$1');
+      const text = sanitizePdfText(cleaned);
+      if (text) blocks.push({ kind: 'bullet', text });
+      continue;
+    }
+    paraBuf.push(line);
+  }
+  flushParagraph();
+  return blocks;
+}
+
+export async function downloadEnhancedPdf(params: {
+  title: string;
+  summary?: string;
+  bodyText: string;
+  filename?: string;
+}): Promise<void> {
+  const blocks = parseEnhancedPdfBlocks(params.bodyText);
+  if (blocks.length === 0) return;
+
+  const { jsPDF } = await import('jspdf');
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const marginX = 16;
+  const marginTop = 18;
+  const marginBottom = 18;
+  const contentWidth = pageWidth - marginX * 2;
+  const maxY = pageHeight - marginBottom;
+
+  let y = marginTop;
+  const ensureSpace = (neededMm: number) => {
+    if (y + neededMm > maxY) {
+      doc.addPage();
+      y = marginTop;
+    }
+  };
+
+  const cleanTitle = sanitizePdfText(params.title || 'Enhanced Study Notes');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(17.5);
+  doc.setTextColor(15, 92, 82);
+  const titleLines: string[] = doc.splitTextToSize(cleanTitle, contentWidth);
+  doc.text(titleLines, marginX, y);
+  y += titleLines.length * 6.8 + 1;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.setTextColor(100, 112, 130);
+  doc.text(
+    sanitizePdfText(`StudySage AI-Enhanced PDF | ${formatDateLabel(new Date().toISOString())}`),
+    marginX,
+    y,
+  );
+  y += 5;
+
+  const cleanSummary = params.summary ? sanitizePdfText(params.summary) : '';
+  if (cleanSummary) {
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(9.5);
+    doc.setTextColor(55, 65, 81);
+    const sumLines: string[] = doc.splitTextToSize(cleanSummary, contentWidth);
+    doc.text(sumLines, marginX, y);
+    y += sumLines.length * 4.5 + 2;
+  }
+
+  doc.setDrawColor(209, 213, 219);
+  doc.setLineWidth(0.35);
+  doc.line(marginX, y, pageWidth - marginX, y);
+  y += 7;
+
+  for (const block of blocks) {
+    if (block.kind === 'h1' || block.kind === 'h2') {
+      y += 2;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(block.kind === 'h1' ? 13 : 11.5);
+      doc.setTextColor(17, 24, 39);
+      const hLines: string[] = doc.splitTextToSize(block.text, contentWidth);
+      ensureSpace(hLines.length * 5.6 + 6);
+      doc.text(hLines, marginX, y);
+      y += hLines.length * 5.4 + 2.5;
+    } else if (block.kind === 'bullet') {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(10);
+      doc.setTextColor(55, 65, 81);
+      const bLines: string[] = doc.splitTextToSize(`- ${block.text}`, contentWidth - 4);
+      for (const bLine of bLines) {
+        ensureSpace(5);
+        doc.text(bLine, marginX + 3, y);
+        y += 4.7;
+      }
+      y += 1.2;
+    } else {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(10);
+      doc.setTextColor(55, 65, 81);
+      const pLines: string[] = doc.splitTextToSize(block.text, contentWidth);
+      for (const pLine of pLines) {
+        ensureSpace(5);
+        doc.text(pLine, marginX, y);
+        y += 4.8;
+      }
+      y += 2.6;
+    }
+  }
+
+  const totalPages = doc.getNumberOfPages();
+  for (let p = 1; p <= totalPages; p++) {
+    doc.setPage(p);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(107, 114, 128);
+    doc.text(`StudySage | Page ${p} of ${totalPages}`, marginX, pageHeight - 9);
+  }
+
+  const slug =
+    cleanTitle
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '') || 'enhanced-notes';
+  doc.save(params.filename ?? `${slug}-enhanced.pdf`);
+}

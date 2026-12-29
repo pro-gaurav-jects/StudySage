@@ -758,34 +758,23 @@ export function MemoryCardsView({
               {/* 3D Flippable Memory Card */}
               <div className="perspective-1200 mt-5">
                 <div
-                  role="button"
-                  tabIndex={0}
-                  aria-label={
-                    flipped
-                      ? 'Showing answer side. Click or press Space to show question.'
-                      : 'Showing question side. Click or press Space to reveal answer.'
-                  }
-                  onClick={() => setFlipped((f) => !f)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      setFlipped((f) => !f);
-                    }
-                  }}
-                  className={`preserve-3d relative min-h-[300px] w-full cursor-pointer transition-transform duration-500 sm:min-h-[320px] ${
+                  className={`preserve-3d relative min-h-[300px] w-full transition-transform duration-500 sm:min-h-[320px] ${
                     flipped ? 'rotate-y-180' : ''
                   }`}
                 >
                   {/* FRONT FACE */}
                   <div className="backface-hidden absolute inset-0 flex flex-col justify-between rounded-2xl border border-line bg-surface p-6 shadow-card sm:p-8">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="rounded-md bg-surface-subtle px-2 py-0.5 font-mono text-[11px] font-medium text-ink-secondary">
+                    <button
+                      type="button"
+                      onClick={() => setFlipped(true)}
+                      aria-label="Showing question side. Click or press Space to reveal answer."
+                      className="absolute inset-0 z-0 cursor-pointer rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-spruce"
+                    />
+                    <div className="relative z-10 flex items-center justify-between gap-2">
+                      <span className="pointer-events-none rounded-md bg-surface-subtle px-2 py-0.5 font-mono text-[11px] font-medium text-ink-secondary">
                         Front · {activeCard.deck}
                       </span>
-                      <div
-                        className="flex items-center gap-1"
-                        onClick={(e) => e.stopPropagation()}
-                      >
+                      <div className="flex items-center gap-1">
                         <button
                           type="button"
                           onClick={() => handleSpeak('front', activeCard.front)}
@@ -829,7 +818,7 @@ export function MemoryCardsView({
                       </div>
                     </div>
 
-                    <div className="my-auto py-4 text-center">
+                    <div className="pointer-events-none relative z-10 my-auto py-4 text-center">
                       <p
                         className={`mx-auto max-w-xl text-ink ${
                           activeCard.front.length > 90
@@ -841,7 +830,7 @@ export function MemoryCardsView({
                       </p>
 
                       {activeCard.hint && (
-                        <div className="mt-4" onClick={(e) => e.stopPropagation()}>
+                        <div className="pointer-events-auto mt-4">
                           {showHint ? (
                             <p className="mx-auto inline-flex max-w-md items-center gap-1.5 rounded-lg border border-spruce-border bg-spruce-soft px-3 py-1.5 text-xs text-spruce">
                               <Lightbulb className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -861,7 +850,7 @@ export function MemoryCardsView({
                       )}
                     </div>
 
-                    <p className="text-center text-xs text-ink-muted">
+                    <p className="pointer-events-none relative z-10 text-center text-xs text-ink-muted">
                       Click card or press{' '}
                       <kbd className="rounded border border-line bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] text-ink-secondary">
                         Space
@@ -872,14 +861,17 @@ export function MemoryCardsView({
 
                   {/* BACK FACE */}
                   <div className="backface-hidden rotate-y-180 absolute inset-0 flex flex-col justify-between rounded-2xl border border-spruce-border bg-surface p-6 shadow-card sm:p-8">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="rounded-md bg-spruce-soft px-2 py-0.5 font-mono text-[11px] font-medium text-spruce">
+                    <button
+                      type="button"
+                      onClick={() => setFlipped(false)}
+                      aria-label="Showing answer side. Click or press Space to show question."
+                      className="absolute inset-0 z-0 cursor-pointer rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-spruce"
+                    />
+                    <div className="relative z-10 flex items-center justify-between gap-2">
+                      <span className="pointer-events-none rounded-md bg-spruce-soft px-2 py-0.5 font-mono text-[11px] font-medium text-spruce">
                         Back · Answer
                       </span>
-                      <div
-                        className="flex items-center gap-1"
-                        onClick={(e) => e.stopPropagation()}
-                      >
+                      <div className="flex items-center gap-1">
                         <button
                           type="button"
                           onClick={() => handleSpeak('back', activeCard.back)}
@@ -915,7 +907,7 @@ export function MemoryCardsView({
                       </div>
                     </div>
 
-                    <div className="my-auto py-4 text-center">
+                    <div className="pointer-events-none relative z-10 my-auto py-4 text-center">
                       <p
                         className={`mx-auto max-w-xl text-ink ${
                           activeCard.back.length > 65
@@ -933,7 +925,7 @@ export function MemoryCardsView({
                       )}
                     </div>
 
-                    <p className="text-center text-xs text-ink-muted">
+                    <p className="pointer-events-none relative z-10 text-center text-xs text-ink-muted">
                       Rate recall below (keys 1–4) or click card to flip back
                     </p>
                   </div>

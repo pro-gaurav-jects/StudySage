@@ -1,20 +1,29 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   Check,
   Cloud,
   Copy,
   Download,
+  FileDown,
   FilePlus2,
   Globe,
+  Loader2,
+  Network,
   Pencil,
   RotateCcw,
   Search,
+  Sparkles,
   Trash2,
   Upload,
+  Wand2,
   X,
 } from 'lucide-react';
+import { MindMapCanvas } from './MindMapCanvas';
+import type { MindMapData } from '../lib/mindMap';
+import { downloadEnhancedPdf } from '../lib/pdfExport';
 import { extractPdfPages } from '../lib/pdfExtract';
+import type { EnhanceMode, MindMapStyle } from '../lib/serverUtils';
 import {
   buildDocumentSummary,
   buildStudyGuideQuestions,
@@ -88,11 +97,61 @@ export function NotesView({
   const [inspectedDocId, setInspectedDocId] = useState<string>(documents[0]?.id ?? '');
   const [editingDocId, setEditingDocId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState('');
-  const [inspectorTab, setInspectorTab] = useState<'chunks' | 'summary'>('chunks');
+  const [inspectorTab, setInspectorTab] = useState<'chunks' | 'summary' | 'enhance' | 'mindmap'>('chunks');
   const [confirmClearAll, setConfirmClearAll] = useState(false);
+
+  const [enhanceMode, setEnhanceMode] = useState<EnhanceMode>('polish');
+  const [enhanceInstruction, setEnhanceInstruction] = useState('');
+  const [editedTitle, setEditedTitle] = useState('');
+  const [editedBody, setEditedBody] = useState('');
+  const [enhanceSummary, setEnhanceSummary] = useState('');
+  const [isEnhancing, setIsEnhancing] = useState(false);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [enhanceError, setEnhanceError] = useState('');
+  const [enhanceStatus, setEnhanceStatus] = useState('');
+
+  const [mindMapStyle, setMindMapStyle] = useState<MindMapStyle>('overview');
+  const [mindMapFocus, setMindMapFocus] = useState('');
+  const [mindMapsByDoc, setMindMapsByDoc] = useState<Record<string, MindMapData>>(() => {
+    try {
+      const raw = localStorage.getItem('studysage_mindmaps_v1');
+      if (!raw) return {};
+      const parsed: unknown = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, MindMapData>)
+        : {};
+    } catch {
+      return {};
+    }
+  });
+  const [isGeneratingMindMap, setIsGeneratingMindMap] = useState(false);
+  const [mindMapError, setMindMapError] = useState('');
 
   const inspectedDoc =
     documents.find((d) => d.id === inspectedDocId) ?? documents[0] ?? null;
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('studysage_mindmaps_v1', JSON.stringify(mindMapsByDoc));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [mindMapsByDoc]);
+
+  useEffect(() => {
+    if (!inspectedDoc) {
+      setEditedTitle('');
+      setEditedBody('');
+      setEnhanceSummary('');
+      return;
+    }
+    setEditedTitle(inspectedDoc.title);
+    setEditedBody(inspectedDoc.pages.map((p) => p.text).join('\n\n'));
+    setEnhanceSummary('');
+    setEnhanceError('');
+    setEnhanceStatus('');
+    setMindMapError('');
+  }, [inspectedDoc?.id]);
 
   const inspectedChunks = useMemo(
     () => (inspectedDoc ? chunkDocument(inspectedDoc) : []),
@@ -136,6 +195,143 @@ export function NotesView({
       setTimeout(() => setCopiedSummary(false), 1800);
     } catch {
       // ignore clipboard restrictions
+    }
+  };
+
+  const handleEnhanceWithAi = async () => {
+    if (!inspectedDoc) return;
+    const bodyText = editedBody.trim();
+    if (bodyText.length < 20) {
+      setEnhanceError('Add or keep at least 20 characters of text to enhance with AI.');
+      return;
+    }
+    if (enhanceMode === 'custom' && enhanceInstruction.trim().length < 4) {
+      setEnhanceError('Enter a clear editing instruction for custom AI edit mode.');
+      return;
+    }
+
+    setEnhanceError('');
+    setEnhanceStatus('');
+    setIsEnhancing(true);
+
+    try {
+      const response = await fetch('/api/notes/enhance', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: editedTitle.trim() || inspectedDoc.title,
+          content: bodyText,
+          mode: enhanceMode,
+          instruction: enhanceInstruction.trim(),
+        }),
+      });
+      const payload = (await response.json().catch(() => ({}))) as {
+        error?: string;
+        enhancedTitle?: string;
+        summary?: string;
+        editedText?: string;
+      };
+      if (!response.ok || !payload.editedText) {
+        setEnhanceError(
+          payload.error ?? 'Could not enhance this document right now. Please retry.',
+        );
+        return;
+      }
+      if (payload.enhancedTitle) setEditedTitle(payload.enhancedTitle);
+      setEnhanceSummary(payload.summary ?? '');
+      setEditedBody(payload.editedText);
+      setEnhanceStatus(
+        'Enhanced with AI. Review or tweak anything below, then download your enhanced PDF.',
+      );
+    } catch {
+      setEnhanceError('Network error while contacting the AI editor. Please retry.');
+    } finally {
+      setIsEnhancing(false);
+    }
+  };
+
+  const handleDownloadEnhancedPdf = async () => {
+    if (!editedBody.trim()) {
+      setEnhanceError('Nothing to export yet — add or enhance document text first.');
+      return;
+    }
+    setEnhanceError('');
+    setIsExportingPdf(true);
+    try {
+      await downloadEnhancedPdf({
+        title: editedTitle.trim() || inspectedDoc?.title || 'Enhanced Study Notes',
+        summary: enhanceSummary.trim() || undefined,
+        bodyText: editedBody,
+      });
+      setEnhanceStatus('Downloaded enhanced PDF.');
+    } catch {
+      setEnhanceError('Could not generate the PDF file in this browser.');
+    } finally {
+      setIsExportingPdf(false);
+    }
+  };
+
+  const handleSaveEnhancedAsNote = () => {
+    const cleanTitle = (editedTitle.trim() || 'Enhanced Study Notes').slice(0, 120);
+    const cleanBody = editedBody.trim();
+    if (cleanBody.length < 30) {
+      setEnhanceError('Document text must be at least 30 characters to save into your library.');
+      return;
+    }
+    const slug =
+      cleanTitle
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '') || 'enhanced-notes';
+    const err = onAddDocument(cleanTitle, `${slug}-enhanced.md`, 'md', cleanBody);
+    if (err) {
+      setEnhanceError(err);
+      return;
+    }
+    setEnhanceError('');
+    setEnhanceStatus(`Saved "${cleanTitle}" as a new indexed note.`);
+  };
+
+  const handleGenerateMindMap = async () => {
+    if (!inspectedDoc) return;
+    const rawContent = inspectedDoc.pages.map((p) => p.text).join('\n\n').trim();
+    if (rawContent.length < 20) {
+      setMindMapError('This document does not have enough text to map into concepts.');
+      return;
+    }
+
+    setMindMapError('');
+    setIsGeneratingMindMap(true);
+
+    try {
+      const response = await fetch('/api/notes/mindmap', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: inspectedDoc.title,
+          content: rawContent,
+          style: mindMapStyle,
+          focus: mindMapFocus.trim(),
+        }),
+      });
+      const payload = (await response.json().catch(() => ({}))) as {
+        error?: string;
+        mindMap?: MindMapData;
+      };
+      if (!response.ok || !payload.mindMap) {
+        setMindMapError(
+          payload.error ?? 'Could not generate a mind map right now. Please retry.',
+        );
+        return;
+      }
+      setMindMapsByDoc((prev) => ({
+        ...prev,
+        [inspectedDoc.id]: payload.mindMap!,
+      }));
+    } catch {
+      setMindMapError('Network error while generating the mind map. Please retry.');
+    } finally {
+      setIsGeneratingMindMap(false);
     }
   };
 
@@ -230,24 +426,6 @@ export function NotesView({
     const file = e.dataTransfer.files?.[0];
     if (!file) return;
     await processUploadedFile(file);
-  };
-
-  const handleCopySummary = async () => {
-    if (!inspectedDoc) return;
-    const lines = [
-      `## Study Summary: ${inspectedDoc.title}`,
-      '',
-      ...docSummary.map((item) => `- ${item.text} (p. ${item.pageNumber})`),
-      '',
-      `Key terms: ${keyTerms.map((t) => `${t.term} (${t.count})`).join(', ')}`,
-    ];
-    try {
-      await navigator.clipboard.writeText(lines.join('\n'));
-      setCopiedSummary(true);
-      setTimeout(() => setCopiedSummary(false), 1800);
-    } catch {
-      // ignore clipboard errors in restricted frames
-    }
   };
 
   const handleImportChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -512,6 +690,12 @@ export function NotesView({
                   type="button"
                   onClick={() => {
                     onDeleteAllData();
+                    setMindMapsByDoc({});
+                    try {
+                      localStorage.removeItem('studysage_mindmaps_v1');
+                    } catch {
+                      // ignore
+                    }
                     setConfirmClearAll(false);
                     setFormSuccess('Deleted all local notes, history, and feedback.');
                   }}
@@ -648,6 +832,30 @@ export function NotesView({
                               <button
                                 type="button"
                                 onClick={() => {
+                                  setInspectedDocId(doc.id);
+                                  setInspectorTab('mindmap');
+                                }}
+                                aria-label={`Create mind map for ${doc.title}`}
+                                title="Create AI concept mind map"
+                                className="rounded p-1.5 text-spruce hover:bg-spruce-soft"
+                              >
+                                <Network className="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setInspectedDocId(doc.id);
+                                  setInspectorTab('enhance');
+                                }}
+                                aria-label={`Enhance ${doc.title} with AI`}
+                                title="Enhance or edit PDF with AI"
+                                className="rounded p-1.5 text-spruce hover:bg-spruce-soft"
+                              >
+                                <Wand2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
                                   setEditingDocId(doc.id);
                                   setEditingTitle(doc.title);
                                 }}
@@ -687,11 +895,11 @@ export function NotesView({
                     {estimateReadingMinutes(inspectedDoc.wordCount)} min read
                   </p>
                 </div>
-                <div className="flex items-center gap-1 rounded-lg bg-surface-subtle p-1">
+                <div className="flex flex-wrap items-center gap-1 rounded-lg bg-surface-subtle p-1">
                   <button
                     type="button"
                     onClick={() => setInspectorTab('chunks')}
-                    className={`rounded-md px-2.5 py-1 text-xs font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-spruce ${
+                    className={`rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-spruce ${
                       inspectorTab === 'chunks'
                         ? 'bg-surface text-ink shadow-sm'
                         : 'text-ink-muted hover:text-ink'
@@ -702,7 +910,7 @@ export function NotesView({
                   <button
                     type="button"
                     onClick={() => setInspectorTab('summary')}
-                    className={`rounded-md px-2.5 py-1 text-xs font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-spruce ${
+                    className={`rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-spruce ${
                       inspectorTab === 'summary'
                         ? 'bg-surface text-ink shadow-sm'
                         : 'text-ink-muted hover:text-ink'
@@ -710,10 +918,321 @@ export function NotesView({
                   >
                     Study guide
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setInspectorTab('mindmap')}
+                    className={`inline-flex shrink-0 items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-spruce ${
+                      inspectorTab === 'mindmap'
+                        ? 'bg-surface text-spruce shadow-sm'
+                        : 'text-ink-muted hover:text-ink'
+                    }`}
+                  >
+                    <Network className="h-3 w-3" aria-hidden="true" />
+                    <span>Mind map</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setInspectorTab('enhance')}
+                    className={`inline-flex shrink-0 items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-spruce ${
+                      inspectorTab === 'enhance'
+                        ? 'bg-surface text-spruce shadow-sm'
+                        : 'text-ink-muted hover:text-ink'
+                    }`}
+                  >
+                    <Wand2 className="h-3 w-3" aria-hidden="true" />
+                    <span>AI PDF Editor</span>
+                  </button>
                 </div>
               </div>
 
-              {inspectorTab === 'chunks' ? (
+              {inspectorTab === 'mindmap' ? (
+                <div className="mt-4 space-y-4">
+                  <div className="rounded-lg border border-spruce-border bg-spruce-soft/45 p-3.5">
+                    <div>
+                      <h4 className="text-xs font-semibold text-ink">
+                        AI Concept Mind Map
+                      </h4>
+                      <p className="text-[11px] text-ink-secondary">
+                        Turn your notes into a visual concept tree to grasp core ideas, hierarchies, and relationships at a glance.
+                      </p>
+                    </div>
+
+                    <div className="mt-3 grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+                      {(
+                        [
+                          { id: 'overview', label: 'Concept overview' },
+                          { id: 'exam-prep', label: 'Exam revision' },
+                          { id: 'process', label: 'Cause & process' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            setMindMapStyle(opt.id);
+                            if (mindMapError) setMindMapError('');
+                          }}
+                          className={`rounded-md border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                            mindMapStyle === opt.id
+                              ? 'border-spruce bg-spruce text-white'
+                              : 'border-line bg-surface text-ink-secondary hover:border-line-strong hover:text-ink'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                      <input
+                        type="text"
+                        value={mindMapFocus}
+                        onChange={(e) => {
+                          setMindMapFocus(e.target.value);
+                          if (mindMapError) setMindMapError('');
+                        }}
+                        placeholder="Optional focus (e.g. compare mechanisms, key formulas, chapter 2)..."
+                        aria-label="Optional mind map focus"
+                        maxLength={300}
+                        className="min-w-0 flex-1 rounded-lg border border-line bg-surface px-3 py-2 text-xs text-ink placeholder:text-ink-muted focus:border-spruce focus:outline-none focus:ring-2 focus:ring-spruce/20"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handleGenerateMindMap()}
+                        disabled={isGeneratingMindMap}
+                        className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-spruce px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-spruce-hover disabled:opacity-60"
+                      >
+                        {isGeneratingMindMap ? (
+                          <>
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                            <span>Mapping concepts...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>
+                              {mindMapsByDoc[inspectedDoc.id]
+                                ? 'Regenerate Mind Map'
+                                : 'Generate Mind Map'}
+                            </span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                    {inspectedDoc.pages.map((p) => p.text).join('\n\n').length > 48_000 && (
+                      <p className="mt-2 text-[11px] text-amber-800 dark:text-amber-300">
+                        Long document detected; AI maps concepts from the first 48,000 characters at once.
+                      </p>
+                    )}
+                  </div>
+
+                  {mindMapError && (
+                    <p
+                      role="alert"
+                      className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800 dark:border-red-900/60 dark:bg-red-950/60 dark:text-red-300"
+                    >
+                      {mindMapError}
+                    </p>
+                  )}
+
+                  {mindMapsByDoc[inspectedDoc.id] ? (
+                    <MindMapCanvas
+                      data={mindMapsByDoc[inspectedDoc.id]}
+                      onAskQuestion={onAskQuestion}
+                    />
+                  ) : (
+                    <div className="rounded-xl border border-dashed border-line-strong bg-surface-subtle/40 px-5 py-10 text-center">
+                      <Network className="mx-auto h-7 w-7 text-spruce" aria-hidden="true" />
+                      <h5 className="mt-2.5 text-sm font-semibold text-ink">
+                        No mind map built for this note yet
+                      </h5>
+                      <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-ink-secondary">
+                        Click <strong>Generate Mind Map</strong> above to break &ldquo;{inspectedDoc.title}&rdquo; into a visual tree of core pillars and clickable sub-concepts you can zoom, fold, export as PNG/SVG, or query in Ask.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              ) : inspectorTab === 'enhance' ? (
+                <div className="mt-4 space-y-4">
+                  <div className="rounded-lg border border-spruce-border bg-spruce-soft/45 p-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h4 className="text-xs font-semibold text-ink">
+                          Enhance or edit PDF with AI
+                        </h4>
+                        <p className="text-[11px] text-ink-secondary">
+                          Pick an enhancement style or type custom edit instructions, review the text,
+                          and download a formatted PDF.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="mt-3 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                      {(
+                        [
+                          { id: 'polish', label: 'Polish & structure' },
+                          { id: 'exam-notes', label: 'Exam study guide' },
+                          { id: 'simplify', label: 'Simplify & clarify' },
+                          { id: 'custom', label: 'Custom AI edit' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            setEnhanceMode(opt.id);
+                            if (enhanceError) setEnhanceError('');
+                          }}
+                          className={`rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                            enhanceMode === opt.id
+                              ? 'border-spruce bg-spruce text-white'
+                              : 'border-line bg-surface text-ink-secondary hover:border-line-strong hover:text-ink'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                      <input
+                        type="text"
+                        value={enhanceInstruction}
+                        onChange={(e) => {
+                          setEnhanceInstruction(e.target.value);
+                          if (enhanceError) setEnhanceError('');
+                        }}
+                        placeholder={
+                          enhanceMode === 'custom'
+                            ? 'Required: e.g. Add worked examples and highlight exam traps...'
+                            : 'Optional guidance (e.g. Emphasize key equations and definitions)...'
+                        }
+                        aria-label="AI editing instruction"
+                        maxLength={600}
+                        className="min-w-0 flex-1 rounded-lg border border-line bg-surface px-3 py-2 text-xs text-ink placeholder:text-ink-muted focus:border-spruce focus:outline-none focus:ring-2 focus:ring-spruce/20"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handleEnhanceWithAi()}
+                        disabled={isEnhancing}
+                        className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-spruce px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-spruce-hover disabled:opacity-60"
+                      >
+                        {isEnhancing ? (
+                          <>
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                            <span>Enhancing...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Enhance with AI</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  {enhanceError && (
+                    <p
+                      role="alert"
+                      className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800 dark:border-red-900/60 dark:bg-red-950/60 dark:text-red-300"
+                    >
+                      {enhanceError}
+                    </p>
+                  )}
+
+                  {enhanceStatus && (
+                    <p
+                      role="status"
+                      className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/50 dark:text-emerald-300"
+                    >
+                      {enhanceStatus}
+                    </p>
+                  )}
+
+                  <div className="space-y-3">
+                    <div>
+                      <label htmlFor="enhanced-pdf-title" className="mb-1 block text-xs font-medium text-ink">
+                        PDF title
+                      </label>
+                      <input
+                        id="enhanced-pdf-title"
+                        type="text"
+                        value={editedTitle}
+                        onChange={(e) => setEditedTitle(e.target.value)}
+                        maxLength={160}
+                        className="w-full rounded-lg border border-line bg-surface px-3 py-1.5 text-sm font-medium text-ink focus:border-spruce focus:outline-none focus:ring-2 focus:ring-spruce/20"
+                      />
+                    </div>
+
+                    {enhanceSummary && (
+                      <div className="rounded-lg border border-line bg-surface-subtle/60 px-3 py-2.5">
+                        <p className="font-mono text-[10px] font-medium uppercase tracking-wider text-spruce">
+                          AI edit summary
+                        </p>
+                        <p className="mt-1 text-xs leading-relaxed text-ink-secondary">
+                          {enhanceSummary}
+                        </p>
+                      </div>
+                    )}
+
+                    <div>
+                      <label htmlFor="enhanced-pdf-body" className="mb-1 block text-xs font-medium text-ink">
+                        Editable PDF content (supports # headings and - bullet points)
+                      </label>
+                      <textarea
+                        id="enhanced-pdf-body"
+                        rows={11}
+                        value={editedBody}
+                        onChange={(e) => setEditedBody(e.target.value)}
+                        className="w-full rounded-lg border border-line bg-surface p-3 font-mono text-xs leading-relaxed text-ink focus:border-spruce focus:outline-none focus:ring-2 focus:ring-spruce/20"
+                      />
+                      {editedBody.length > 48_000 && (
+                        <p className="mt-1 text-[11px] text-amber-800 dark:text-amber-300">
+                          Document has {editedBody.length.toLocaleString()} characters; AI enhancement processes the first 48,000 characters at once.
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void handleDownloadEnhancedPdf()}
+                          disabled={isExportingPdf || !editedBody.trim()}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-spruce px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-spruce-hover disabled:opacity-60"
+                        >
+                          <FileDown className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>{isExportingPdf ? 'Building PDF...' : 'Download Enhanced PDF'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleSaveEnhancedAsNote}
+                          disabled={!editedBody.trim()}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-2 text-xs font-medium text-ink-secondary transition-colors hover:border-line-strong hover:text-ink disabled:opacity-50"
+                        >
+                          <FilePlus2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Save as new note</span>
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditedTitle(inspectedDoc.title);
+                          setEditedBody(inspectedDoc.pages.map((p) => p.text).join('\n\n'));
+                          setEnhanceSummary('');
+                          setEnhanceError('');
+                          setEnhanceStatus('Restored original document text.');
+                        }}
+                        className="inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium text-ink-muted hover:text-ink"
+                      >
+                        <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                        <span>Reset original</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : inspectorTab === 'chunks' ? (
                 <div className="mt-4 space-y-3">
                   <div className="relative">
                     <Search

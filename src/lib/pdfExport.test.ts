@@ -1,11 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildQaPdfData, sanitizePdfText } from './pdfExport';
+import { buildQaPdfData, parseEnhancedPdfBlocks, sanitizePdfText } from './pdfExport';
 import type { AnswerRecord } from '../types';
 
 test('sanitizePdfText normalizes smart punctuation for built-in PDF fonts', () => {
   const cleaned = sanitizePdfText('“Photosynthesis” — plant’s energy · ATP → NADPH…');
   assert.equal(cleaned, '"Photosynthesis" - plant\'s energy | ATP -> NADPH...');
+});
+
+test('parseEnhancedPdfBlocks parses headings, bullets, and paragraphs cleanly', () => {
+  const blocks = parseEnhancedPdfBlocks(
+    '# Cell Biology\n\n## Light Reactions\n- **ATP** and NADPH are produced.\n\nOccurs inside the **thylakoid** membrane.',
+  );
+  assert.deepEqual(blocks, [
+    { kind: 'h1', text: 'Cell Biology' },
+    { kind: 'h2', text: 'Light Reactions' },
+    { kind: 'bullet', text: 'ATP and NADPH are produced.' },
+    { kind: 'paragraph', text: 'Occurs inside the thylakoid membrane.' },
+  ]);
 });
 
 test('buildQaPdfData orders questions chronologically and counts cited vs refused', () => {

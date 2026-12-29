@@ -213,8 +213,10 @@ export function StudentStoryCanvas({ scrollProgress }: StudentStoryCanvasProps) 
 
     const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    const envTex = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+    const roomEnv = new RoomEnvironment();
+    const envTex = pmremGenerator.fromScene(roomEnv, 0.04).texture;
     scene.environment = envTex;
+    roomEnv.dispose();
     pmremGenerator.dispose();
 
     // 3-Point Warm/Cool Studio Lighting Rig
@@ -749,6 +751,7 @@ export function StudentStoryCanvas({ scrollProgress }: StudentStoryCanvasProps) 
 
     window.addEventListener('pointermove', handlePointerMove, { passive: true });
     window.addEventListener('pointerleave', handlePointerLeave);
+    document.addEventListener('mouseleave', handlePointerLeave);
 
     const handleResize = () => {
       if (!container) return;
@@ -771,36 +774,41 @@ export function StudentStoryCanvas({ scrollProgress }: StudentStoryCanvasProps) 
     renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
     renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
 
-    const clock = new THREE.Clock();
+    const timer = new THREE.Timer();
+    timer.connect(document);
     let frameId = 0;
     let disposed = false;
     let smoothedProgress = targetProgressRef.current;
 
-    function afterDraw(cb: () => void) {
-      const gl = renderer.getContext() as WebGL2RenderingContext;
-      if (!gl || typeof gl.fenceSync !== 'function') {
-        frameId = window.setTimeout(cb, 80);
+    function afterDraw(cb: (timestamp?: number) => void) {
+      const gl = renderer.getContext() as WebGL2RenderingContext | null;
+      if (disposed || !gl || gl.isContextLost() || typeof gl.fenceSync !== 'function') {
+        frameId = window.setTimeout(() => cb(), 80);
         return;
       }
       const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       gl.flush();
       const poll = () => {
-        if (disposed) return;
+        if (disposed || gl.isContextLost()) {
+          if (sync) gl.deleteSync(sync);
+          return;
+        }
         const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
         if (state === gl.UNSIGNALED) {
           frameId = window.setTimeout(poll, 5);
         } else {
           if (sync) gl.deleteSync(sync);
-          frameId = window.setTimeout(cb, 80);
+          frameId = window.setTimeout(() => cb(), 80);
         }
       };
       frameId = window.setTimeout(poll, 5);
     }
 
-    function tick() {
+    function tick(timestamp?: number) {
       if (disposed) return;
-      const delta = Math.min(clock.getDelta(), 0.08);
-      const elapsed = clock.elapsedTime;
+      timer.update(timestamp);
+      const delta = Math.min(timer.getDelta(), 0.08);
+      const elapsed = timer.getElapsed();
       const idleFactor = prefersReducedMotion ? 0 : 1;
 
       smoothedProgress = THREE.MathUtils.damp(
@@ -957,6 +965,7 @@ export function StudentStoryCanvas({ scrollProgress }: StudentStoryCanvasProps) 
       clearTimeout(frameId);
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerleave', handlePointerLeave);
+      document.removeEventListener('mouseleave', handlePointerLeave);
       window.removeEventListener('resize', handleResize);
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
@@ -972,6 +981,7 @@ export function StudentStoryCanvas({ scrollProgress }: StudentStoryCanvasProps) 
       screenTex.dispose();
       starTexture.dispose();
       envTex.dispose();
+      timer.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);

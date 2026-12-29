@@ -545,28 +545,28 @@ export function PracticeView({
               }`}
             >
               {cardFlipped ? (
-                <div className="animate-fade-up max-w-xl">
-                  <span className="font-mono text-[10px] font-medium uppercase tracking-widest text-spruce">
+                <span className="animate-fade-up block max-w-xl">
+                  <span className="block font-mono text-[10px] font-medium uppercase tracking-widest text-spruce">
                     Back · Answer
                   </span>
-                  <p
-                    className={`mt-2.5 text-ink ${
+                  <span
+                    className={`mt-2.5 block text-ink ${
                       card.answer.length > 70
                         ? 'text-left text-[15px] font-medium leading-relaxed sm:text-center'
                         : 'font-display text-2xl font-semibold'
                     }`}
                   >
                     {card.answer}
-                  </p>
+                  </span>
                   {!card.isCustom && card.sourceSentence && card.sourceSentence !== card.answer && (
-                    <p className="mt-3 text-sm leading-relaxed text-ink-secondary">
+                    <span className="mt-3 block text-sm leading-relaxed text-ink-secondary">
                       {card.sourceSentence}
-                    </p>
+                    </span>
                   )}
                   <span className="mt-3 block font-mono text-xs text-ink-muted">
                     Source: {card.docTitle}, page {card.pageNumber}
                   </span>
-                </div>
+                </span>
               ) : (
                 <>
                   <span className="font-mono text-[10px] font-medium uppercase tracking-widest text-ink-muted">

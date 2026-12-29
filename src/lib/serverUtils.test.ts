@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { extractCited, SlidingWindowRateLimiter, validateAskPayload } from './serverUtils';
+import {
+  extractCited,
+  SlidingWindowRateLimiter,
+  validateAskPayload,
+  validateEnhancePayload,
+} from './serverUtils';
 import { runEvaluationSuite } from './evalSuite';
 import { SAMPLE_DOCUMENTS } from '../data/sampleNotes';
 import {
@@ -130,4 +135,28 @@ test('runEvaluationSuite includes custom cases cleanly', () => {
   ]);
   assert.equal(report.totalCount, 9);
   assert.equal(report.results.find((r) => r.id === 'custom-1')?.passed, true);
+});
+
+test('validateEnhancePayload enforces non-empty content, valid modes, and custom instructions', () => {
+  assert.equal(validateEnhancePayload(null).ok, false);
+  assert.equal(
+    validateEnhancePayload({ title: 'Bio', content: 'short', mode: 'polish' }).ok,
+    false,
+  );
+  assert.equal(
+    validateEnhancePayload({
+      title: 'Bio',
+      content: 'Photosynthesis converts light energy into chemical energy inside chloroplasts.',
+      mode: 'custom',
+      instruction: 'hi',
+    }).ok,
+    false,
+  );
+  const valid = validateEnhancePayload({
+    title: 'Photosynthesis',
+    content: 'Photosynthesis converts light energy into chemical energy inside chloroplasts.',
+    mode: 'exam-notes',
+    instruction: 'Highlight ATP yield',
+  });
+  assert.equal(valid.ok, true);
 });

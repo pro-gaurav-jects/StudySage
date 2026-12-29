@@ -1,11 +1,20 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { AskView } from './components/AskView';
 import { HomePage } from './components/HomePage';
-import { MemoryCardsView } from './components/MemoryCardsView';
-import { NotesView } from './components/NotesView';
-import { PracticeView } from './components/PracticeView';
 import { TopBar, type NavTab } from './components/TopBar';
+
+const AskView = lazy(() =>
+  import('./components/AskView').then((m) => ({ default: m.AskView })),
+);
+const MemoryCardsView = lazy(() =>
+  import('./components/MemoryCardsView').then((m) => ({ default: m.MemoryCardsView })),
+);
+const NotesView = lazy(() =>
+  import('./components/NotesView').then((m) => ({ default: m.NotesView })),
+);
+const PracticeView = lazy(() =>
+  import('./components/PracticeView').then((m) => ({ default: m.PracticeView })),
+);
 import {
   clearAccessToken,
   formatAuthError,
@@ -113,6 +122,11 @@ function loadJson<T>(key: string, fallback: T): T {
   }
 }
 
+function loadJsonArray<T>(key: string, fallback: T[]): T[] {
+  const value = loadJson<unknown>(key, fallback);
+  return Array.isArray(value) ? (value as T[]) : fallback;
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('ask');
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
@@ -125,13 +139,13 @@ export default function App() {
     }
   });
   const [documents, setDocuments] = useState<StudyDocument[]>(() =>
-    loadJson<StudyDocument[]>(STORAGE_KEYS.docs, SAMPLE_DOCUMENTS),
+    loadJsonArray<StudyDocument>(STORAGE_KEYS.docs, SAMPLE_DOCUMENTS),
   );
   const [history, setHistory] = useState<AnswerRecord[]>(() =>
-    loadJson<AnswerRecord[]>(STORAGE_KEYS.history, buildInitialHistory()),
+    loadJsonArray<AnswerRecord>(STORAGE_KEYS.history, buildInitialHistory()),
   );
   const [feedbackList, setFeedbackList] = useState<AppFeedback[]>(() =>
-    loadJson<AppFeedback[]>(STORAGE_KEYS.feedback, []),
+    loadJsonArray<AppFeedback>(STORAGE_KEYS.feedback, []),
   );
   const [usage, setUsage] = useState<DailyUsage>(() => {
     const saved = loadJson<DailyUsage>(STORAGE_KEYS.usage, {
@@ -139,7 +153,7 @@ export default function App() {
       uploads: 2,
       questions: 1,
     });
-    return saved.date === todayKey()
+    return saved && saved.date === todayKey()
       ? saved
       : { date: todayKey(), uploads: 0, questions: 0 };
   });
@@ -152,14 +166,14 @@ export default function App() {
   );
   const [quizCards, setQuizCards] = useState<QuizCard[]>([]);
   const [customCards, setCustomCards] = useState<QuizCard[]>(() =>
-    loadJson<QuizCard[]>(STORAGE_KEYS.customCards, []),
+    loadJsonArray<QuizCard>(STORAGE_KEYS.customCards, []),
   );
   const [memoryCards, setMemoryCards] = useState<MemoryCard[]>(() =>
-    loadJson<MemoryCard[]>(STORAGE_KEYS.memoryCards, SAMPLE_MEMORY_CARDS),
+    loadJsonArray<MemoryCard>(STORAGE_KEYS.memoryCards, SAMPLE_MEMORY_CARDS),
   );
   const [activityLog, setActivityLog] = useState<Record<string, number>>(() => {
     const rawLog = loadJson<Record<string, number> | null>(STORAGE_KEYS.activityLog, null);
-    const legacy = loadJson<string[]>(STORAGE_KEYS.activityDates, []);
+    const legacy = loadJsonArray<string>(STORAGE_KEYS.activityDates, []);
     const merged = normalizeActivityLog(rawLog, legacy);
     if (Object.keys(merged).length === 0) {
       merged[todayKey()] = 1;
@@ -357,8 +371,10 @@ export default function App() {
     format: 'pdf' | 'md' | 'txt',
     textOrPages: string | DocumentPage[],
   ): string | null => {
+    const today = todayKey();
+    const currentUploads = usage.date === today ? usage.uploads : 0;
     const unlimited = isUnlimitedForProvider(selectedProvider);
-    if (!unlimited && usage.uploads >= DAILY_UPLOAD_LIMIT) {
+    if (!unlimited && currentUploads >= DAILY_UPLOAD_LIMIT) {
       return `Daily upload limit reached (${DAILY_UPLOAD_LIMIT}/${DAILY_UPLOAD_LIMIT}).`;
     }
     const pages =
@@ -385,7 +401,11 @@ export default function App() {
     };
     newDoc.chunkCount = chunkDocument(newDoc).length;
     setDocuments((prev) => [newDoc, ...prev]);
-    setUsage((prev) => ({ ...prev, uploads: prev.uploads + 1 }));
+    setUsage((prev) =>
+      prev.date === today
+        ? { ...prev, uploads: prev.uploads + 1 }
+        : { date: today, uploads: 1, questions: 0 },
+    );
     setQuizCards([]);
     recordStudyActivity();
     return null;
@@ -453,11 +473,22 @@ export default function App() {
     }
   };
 
+  const incrementQuestionUsage = () => {
+    const today = todayKey();
+    setUsage((prev) =>
+      prev.date === today
+        ? { ...prev, questions: prev.questions + 1 }
+        : { date: today, uploads: 0, questions: 1 },
+    );
+  };
+
   const handleAsk = async (question: string, overrideProvider?: ProviderId) => {
     const providerToUse = overrideProvider ?? selectedProvider;
     const unlimited = isUnlimitedForProvider(providerToUse);
+    const today = todayKey();
+    const currentQuestions = usage.date === today ? usage.questions : 0;
 
-    if (!unlimited && usage.questions >= DAILY_QUESTION_LIMIT) {
+    if (!unlimited && currentQuestions >= DAILY_QUESTION_LIMIT) {
       setAskError({
         message: `Daily question limit reached (${DAILY_QUESTION_LIMIT}/${DAILY_QUESTION_LIMIT}). Reset samples, switch to local Ollama, or return tomorrow.`,
         question,
@@ -465,6 +496,7 @@ export default function App() {
       return;
     }
 
+    streamAbortRef.current?.abort();
     setAskError(null);
     setIsAsking(true);
 
@@ -485,7 +517,7 @@ export default function App() {
           createdAt: new Date().toISOString(),
         };
         setHistory((prev) => [record, ...prev]);
-        setUsage((prev) => ({ ...prev, questions: prev.questions + 1 }));
+        incrementQuestionUsage();
         return;
       }
 
@@ -578,7 +610,7 @@ export default function App() {
                 latencyMs: typeof parsed.latencyMs === 'number' ? parsed.latencyMs : undefined,
               };
               setHistory((prev) => [record, ...prev]);
-              setUsage((prev) => ({ ...prev, questions: prev.questions + 1 }));
+              incrementQuestionUsage();
             }
           }
         }
@@ -596,7 +628,7 @@ export default function App() {
             createdAt: new Date().toISOString(),
           };
           setHistory((prev) => [record, ...prev]);
-          setUsage((prev) => ({ ...prev, questions: prev.questions + 1 }));
+          incrementQuestionUsage();
         }
         return;
       }
@@ -614,7 +646,7 @@ export default function App() {
         createdAt: new Date().toISOString(),
       };
       setHistory((prev) => [record, ...prev]);
-      setUsage((prev) => ({ ...prev, questions: prev.questions + 1 }));
+      incrementQuestionUsage();
       recordStudyActivity();
     } catch (err: unknown) {
       if (err instanceof DOMException && err.name === 'AbortError') {
@@ -720,8 +752,10 @@ export default function App() {
   const handleGenerateQuiz = () => {
     const cards = generateQuizCards(chunkIndex, 6);
     setQuizCards(cards);
-    if (cards.length > 0 && (isUnlimitedForProvider(selectedProvider) || usage.questions < DAILY_QUESTION_LIMIT)) {
-      setUsage((prev) => ({ ...prev, questions: prev.questions + 1 }));
+    const today = todayKey();
+    const currentQuestions = usage.date === today ? usage.questions : 0;
+    if (cards.length > 0 && (isUnlimitedForProvider(selectedProvider) || currentQuestions < DAILY_QUESTION_LIMIT)) {
+      incrementQuestionUsage();
     }
   };
 
@@ -771,9 +805,13 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
-    await logout();
-    setDriveAccessToken(null);
-    setAuthUser(null);
+    streamAbortRef.current?.abort();
+    try {
+      await logout();
+    } finally {
+      setDriveAccessToken(null);
+      setAuthUser(null);
+    }
   };
 
   if (isCheckingAuth) {
@@ -816,6 +854,13 @@ export default function App() {
 
       <main className="flex-1">
         <ErrorBoundary onResetSamples={handleResetSamples}>
+        <Suspense
+          fallback={
+            <div className="mx-auto max-w-[1360px] px-4 py-12 text-xs text-ink-muted sm:px-6 lg:px-8">
+              Loading view...
+            </div>
+          }
+        >
         {activeTab === 'home' && (
           <HomePage
             isAuthenticated
@@ -907,6 +952,7 @@ export default function App() {
             onDeleteAllData={handleDeleteAllData}
           />
         )}
+        </Suspense>
         </ErrorBoundary>
       </main>
 

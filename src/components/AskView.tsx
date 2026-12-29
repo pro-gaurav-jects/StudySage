@@ -683,7 +683,7 @@ export function AskView({
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault();
-                  void handleSubmit(e);
+                  if (!isAsking) void handleSubmit(e);
                 }
               }}
               placeholder="Ask a question about your active notes..."
