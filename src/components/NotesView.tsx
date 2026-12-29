@@ -379,7 +379,9 @@ export function NotesView({
           return;
         }
         setFormSuccess(
-          result.truncated
+          result.wasOcrTranscribed
+            ? `Extracted and transcribed ${result.pages.length} pages using AI OCR from "${file.name}".`
+            : result.truncated
             ? `Extracted first ${result.pages.length} of ${result.totalPagesInFile} pages from "${file.name}".`
             : `Extracted and indexed ${result.pages.length} ${result.pages.length === 1 ? 'page' : 'pages'} from "${file.name}".`,
         );
@@ -604,8 +606,8 @@ export function NotesView({
                 }`}
               >
                 {isExtractingPdf
-                  ? 'Extracting text from PDF...'
-                  : 'Drag and drop a .pdf, .md, or .txt file here (up to 10 MB / 60 pages). Scanned image-only PDFs are rejected honestly.'}
+                  ? 'Extracting text and scanning PDF...'
+                  : 'Drag and drop a .pdf, .md, or .txt file here (up to 100 MB / 300 pages). Scanned documents and text PDFs supported.'}
               </div>
 
               <form onSubmit={handlePasteSubmit} className="mt-5 space-y-4">

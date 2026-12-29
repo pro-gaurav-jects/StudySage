@@ -8,7 +8,7 @@ import type {
 
 export const DEFAULT_MIN_RELEVANCE = 0.24;
 export const EMBEDDING_DIM = 256;
-export const DAILY_UPLOAD_LIMIT = 10;
+export const DAILY_UPLOAD_LIMIT = 100;
 export const DAILY_QUESTION_LIMIT = 40;
 
 export function isUnlimitedForProvider(provider: string): boolean {

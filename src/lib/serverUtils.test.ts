@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   extractCited,
+  parseOcrPages,
   SlidingWindowRateLimiter,
   validateAskPayload,
   validateEnhancePayload,
@@ -159,4 +160,32 @@ test('validateEnhancePayload enforces non-empty content, valid modes, and custom
     instruction: 'Highlight ATP yield',
   });
   assert.equal(valid.ok, true);
+});
+
+test('parseOcrPages parses delimited pages and handles fallback gracefully', () => {
+  const ocrWithDelimiters = `--- Page 1 ---
+Photosynthesis Light Reactions
+Thylakoid membrane
+--- Page 2 ---
+Calvin Cycle
+Stroma and ATP synthesis`;
+
+  const parsed = parseOcrPages(ocrWithDelimiters, 2, 'bio_scan.pdf');
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0].pageNumber, 1);
+  assert.match(parsed[0].text, /Light Reactions/);
+  assert.equal(parsed[1].pageNumber, 2);
+  assert.match(parsed[1].text, /Calvin Cycle/);
+
+  // Single page without delimiter
+  const single = parseOcrPages('Just general scanned notes without header', 1);
+  assert.equal(single.length, 1);
+  assert.equal(single[0].pageNumber, 1);
+  assert.equal(single[0].text, 'Just general scanned notes without header');
+
+  // Empty OCR output produces placeholder pages
+  const empty = parseOcrPages('', 3, 'lecture_scan.pdf');
+  assert.equal(empty.length, 3);
+  assert.equal(empty[0].pageNumber, 1);
+  assert.match(empty[0].text, /lecture_scan\.pdf/);
 });

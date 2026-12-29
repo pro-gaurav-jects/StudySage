@@ -224,3 +224,35 @@ export function validateMindMapPayload(raw: unknown):
   const focus = typeof body.focus === 'string' ? body.focus.trim().slice(0, 300) : '';
   return { ok: true, title, content, style: rawStyle, focus };
 }
+
+export function parseOcrPages(
+  ocrText: string,
+  expectedPages = 1,
+  safeFilename = 'document.pdf',
+): Array<{ pageNumber: number; text: string }> {
+  if (!ocrText || !ocrText.trim()) {
+    return Array.from({ length: Math.max(1, expectedPages) }, (_, i) => ({
+      pageNumber: i + 1,
+      text: `[Page ${i + 1} · Scanned content from "${safeFilename}"]`,
+    }));
+  }
+
+  const pageRegex = /---\s*Page\s*(\d+)\s*---/gi;
+  const matches = [...ocrText.matchAll(pageRegex)];
+  if (matches.length === 0) {
+    return [{ pageNumber: 1, text: ocrText.trim() }];
+  }
+
+  const pages: Array<{ pageNumber: number; text: string }> = [];
+  for (let i = 0; i < matches.length; i++) {
+    const pageNum = parseInt(matches[i][1], 10) || i + 1;
+    const startIndex = (matches[i].index ?? 0) + matches[i][0].length;
+    const endIndex = i + 1 < matches.length ? (matches[i + 1].index ?? ocrText.length) : ocrText.length;
+    const pageContent = ocrText.slice(startIndex, endIndex).trim();
+    if (pageContent) {
+      pages.push({ pageNumber: pageNum, text: pageContent });
+    }
+  }
+
+  return pages.length > 0 ? pages : [{ pageNumber: 1, text: ocrText.trim() }];
+}

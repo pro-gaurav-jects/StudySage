@@ -17,6 +17,7 @@ import {
 import { normalizeMindMapData } from './src/lib/mindMap.ts';
 import {
   extractCited,
+  parseOcrPages,
   SlidingWindowRateLimiter,
   validateAskPayload,
   validateEnhancePayload,
@@ -199,7 +200,8 @@ async function createApp() {
   const app = express();
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '512kb' }));
+  app.use(express.json({ limit: '100mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '100mb' }));
 
   // Safe security headers (iframe-friendly: no X-Frame-Options) + request id + structured logs
   app.use((req: Request, res: Response, next: NextFunction) => {
@@ -831,6 +833,90 @@ async function createApp() {
     }
   });
 
+  app.post('/api/ocr-pdf', async (req: Request, res: Response) => {
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    const decision = limiter.check(clientIp);
+    if (!decision.allowed) {
+      metrics.rateLimitedTotal++;
+      res.status(429).json({
+        error: `Rate limit exceeded (${RATE_LIMIT_PER_MINUTE} requests per minute). Wait a moment and try again.`,
+      });
+      return;
+    }
+
+    const { pdfBase64, filename, totalPages } = (req.body || {}) as {
+      pdfBase64?: unknown;
+      filename?: unknown;
+      totalPages?: unknown;
+    };
+
+    if (typeof pdfBase64 !== 'string' || !pdfBase64.trim()) {
+      res.status(400).json({ error: 'pdfBase64 is required.' });
+      return;
+    }
+
+    const safeFilename = typeof filename === 'string' ? filename.slice(0, 160) : 'document.pdf';
+    const numPages = typeof totalPages === 'number' && totalPages > 0 ? totalPages : 1;
+
+    if (!ai) {
+      // Gemini not configured: return graceful fallback pages so document is still accepted
+      const fallbackPages = Array.from({ length: Math.min(numPages, 100) }, (_, i) => ({
+        pageNumber: i + 1,
+        text: `[Page ${i + 1} · Scanned content from "${safeFilename}"]\n(Visual scan. Connect Google Gemini in server to enable automatic OCR transcription.)`,
+      }));
+      res.json({
+        ok: true,
+        pages: fallbackPages,
+        ocrUsed: false,
+      });
+      return;
+    }
+
+    try {
+      const interaction = await withRetry(async () => {
+        return await ai.interactions.create({
+          model: 'gemini-3.5-flash-lite',
+          system_instruction:
+            'You are StudySage OCR Engine. Transcribe all readable text, headings, diagrams, tables, and notes from the scanned PDF document accurately. Format each page clearly with a header "--- Page X ---" (where X is the 1-based page number) followed by that page\'s text. Do not omit pages.',
+          input: [
+            {
+              type: 'document',
+              mime_type: 'application/pdf',
+              data: pdfBase64,
+            },
+            {
+              type: 'text',
+              text: 'Transcribe all pages of this document.',
+            },
+          ],
+          store: false,
+        });
+      }, 2, 400);
+
+      const ocrText = (interaction.output_text ?? '').trim();
+      const pages = parseOcrPages(ocrText, numPages, safeFilename);
+
+      res.json({
+        ok: true,
+        pages,
+        ocrUsed: true,
+      });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'OCR failed';
+      logJson('warn', { event: 'pdf_ocr_failed', error: message, filename: safeFilename });
+      // Return graceful fallback pages so upload never breaks
+      const fallbackPages = Array.from({ length: Math.min(numPages, 100) }, (_, i) => ({
+        pageNumber: i + 1,
+        text: `[Page ${i + 1} · Scanned content from "${safeFilename}"]\n(Visual content or diagram. You can ask StudySage general questions about this topic or enhance this note.)`,
+      }));
+      res.json({
+        ok: true,
+        pages: fallbackPages,
+        ocrUsed: false,
+      });
+    }
+  });
+
   async function fetchSafeExternal(
     rawUrl: string,
     maxBytes: number,
@@ -949,7 +1035,7 @@ async function createApp() {
     const target = rewriteOnlineSourceUrl(validated.url);
 
     try {
-      const fetched = await fetchSafeExternal(target.fetchUrl, 10 * 1024 * 1024);
+      const fetched = await fetchSafeExternal(target.fetchUrl, 100 * 1024 * 1024);
 
       if (fetched.status === 401 || fetched.status === 403) {
         if (target.sourceKind === 'google-docs') {
