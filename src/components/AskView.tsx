@@ -10,6 +10,7 @@ import {
   ChevronUp,
   Copy,
   Download,
+  ExternalLink,
   FileText,
   Flame,
   Layers,
@@ -24,6 +25,7 @@ import {
   ThumbsUp,
   Timer,
   Trash2,
+  Upload,
   Volume2,
   VolumeX,
   XCircle,
@@ -80,6 +82,9 @@ interface AskViewProps {
   onDismissError: () => void;
   usage: DailyUsage;
   minRelevance: number;
+  uploadPanel?: React.ReactNode;
+  isUploadPanelOpen?: boolean;
+  onToggleUploadPanel?: () => void;
 }
 
 function highlightQueryTerms(text: string, question: string) {
@@ -191,6 +196,9 @@ export function AskView({
   onDismissError,
   usage,
   minRelevance,
+  uploadPanel,
+  isUploadPanelOpen = false,
+  onToggleUploadPanel,
 }: AskViewProps) {
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const [question, setQuestion] = useState('');
@@ -200,6 +208,7 @@ export function AskView({
   const [searchTerm, setSearchTerm] = useState('');
   const [filter, setFilter] = useState<HistoryFilter>('all');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copiedPromptId, setCopiedPromptId] = useState<string | null>(null);
   const [copiedQuoteKey, setCopiedQuoteKey] = useState<string | null>(null);
   const [confirmClearHistory, setConfirmClearHistory] = useState(false);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
@@ -350,6 +359,24 @@ export function AskView({
       setTimeout(() => {
         setCopiedId((cur) => (cur === record.id ? null : cur));
       }, 1800);
+    } catch {
+      // Clipboard API may be blocked in restricted frames
+    }
+  };
+
+  const handleCopyPromptForAccount = async (record: AnswerRecord) => {
+    const context = record.citations
+      .map((c, idx) => `[${c.citationIndex ?? idx + 1}] (${c.docTitle}, p. ${c.pageNumber})\n${c.text}`)
+      .join('\n\n');
+    const prompt = context
+      ? `Answer this study question clearly using only the passages below, and cite them as [1], [2], etc.\n\nQuestion: ${record.question}\n\nStudy passages:\n${context}`
+      : `Help me understand this study question clearly:\n\n${record.question}`;
+    try {
+      await navigator.clipboard.writeText(prompt);
+      setCopiedPromptId(record.id);
+      setTimeout(() => {
+        setCopiedPromptId((cur) => (cur === record.id ? null : cur));
+      }, 2000);
     } catch {
       // Clipboard API may be blocked in restricted frames
     }
@@ -509,6 +536,32 @@ export function AskView({
               </span>
             </p>
           )}
+          <div className="mt-3 rounded-lg border border-line bg-surface-subtle/60 p-3 text-xs">
+            <p className="font-medium text-ink">Use your own AI account</p>
+            <p className="mt-1 leading-relaxed text-ink-muted">
+              No shared Gemini or OpenAI API keys are used here. Copy any question prompt and open it in your own signed-in account:
+            </p>
+            <div className="mt-2.5 flex flex-wrap gap-2">
+              <a
+                href="https://gemini.google.com/app"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2.5 py-1 text-[11px] font-medium text-ink-secondary transition-colors hover:border-spruce-border hover:text-spruce"
+              >
+                <span>Open Gemini</span>
+                <ExternalLink className="h-3 w-3" aria-hidden="true" />
+              </a>
+              <a
+                href="https://chatgpt.com/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2.5 py-1 text-[11px] font-medium text-ink-secondary transition-colors hover:border-spruce-border hover:text-spruce"
+              >
+                <span>Open ChatGPT</span>
+                <ExternalLink className="h-3 w-3" aria-hidden="true" />
+              </a>
+            </div>
+          </div>
         </section>
 
         {/* Daily limits */}
@@ -673,6 +726,50 @@ export function AskView({
             <span>AI Voice Chat</span>
           </button>
         </div>
+
+        {/* Inline Upload & Manage Notes panel at the top of Ask */}
+        {uploadPanel && (
+          <section
+            id="ask-upload-notes"
+            aria-label="Upload and manage notes"
+            className="rounded-xl border border-line bg-surface shadow-card"
+          >
+            <button
+              type="button"
+              aria-expanded={isUploadPanelOpen}
+              onClick={onToggleUploadPanel}
+              className="flex w-full flex-wrap items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-surface-subtle/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-spruce rounded-xl"
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-spruce-soft text-spruce">
+                  <Upload className="h-4 w-4" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-ink">
+                    Upload &amp; manage notes
+                  </p>
+                  <p className="truncate text-xs text-ink-muted">
+                    PDF (with browser OCR), Markdown, TXT, Google Drive, online URL, mind maps &amp; backups ·{' '}
+                    {documents.length} indexed
+                  </p>
+                </div>
+              </div>
+              <span className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-spruce-border bg-spruce-soft px-3 py-1.5 text-xs font-medium text-spruce">
+                <span>{isUploadPanelOpen ? 'Hide uploader' : 'Upload / manage'}</span>
+                {isUploadPanelOpen ? (
+                  <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+              </span>
+            </button>
+            {isUploadPanelOpen && (
+              <div className="border-t border-line p-4 sm:p-6">
+                {uploadPanel}
+              </div>
+            )}
+          </section>
+        )}
 
         {/* Composer */}
         <form
@@ -898,11 +995,7 @@ export function AskView({
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
               <span className="font-medium text-spruce">
                 Streaming from{' '}
-                {streamingState.provider === 'gemini'
-                  ? 'Google Gemini'
-                  : streamingState.provider === 'groq'
-                    ? 'Groq'
-                    : 'Local Ollama'}
+                {streamingState.provider === 'ollama' ? 'Local Ollama' : 'Extractive notes'}
               </span>
               <button
                 type="button"
@@ -954,13 +1047,7 @@ export function AskView({
                     <StatusLabel status={record.status} />
                     <div className="flex items-center gap-2 tabular-nums">
                       <span>
-                        {record.providerUsed === 'gemini'
-                          ? 'Google Gemini'
-                          : record.providerUsed === 'groq'
-                            ? 'Groq'
-                            : record.providerUsed === 'ollama'
-                              ? 'Local Ollama'
-                              : 'Extractive quotes'}
+                        {record.providerUsed === 'ollama' ? 'Local Ollama' : 'Extractive quotes'}
                       </span>
                       <span aria-hidden="true">·</span>
                       <span>cutoff {record.thresholdUsed.toFixed(2)}</span>
@@ -1093,6 +1180,24 @@ export function AskView({
                         className="inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-md border border-line px-2.5 text-xs font-medium text-ink-secondary transition-colors hover:border-line-strong hover:text-ink"
                       >
                         Follow up
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyPromptForAccount(record)}
+                        aria-label={`Copy prompt for "${record.question}" to paste into your own Gemini or ChatGPT account`}
+                        className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-spruce-border bg-spruce-soft px-2.5 text-xs font-medium text-spruce transition-colors hover:bg-spruce hover:text-white"
+                      >
+                        {copiedPromptId === record.id ? (
+                          <>
+                            <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Prompt copied</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Copy prompt</span>
+                          </>
+                        )}
                       </button>
                       <button
                         type="button"

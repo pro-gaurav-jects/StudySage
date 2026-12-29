@@ -32,6 +32,7 @@ import {
   type SrsCardState,
   type SrsRating,
 } from '../lib/srs';
+import { safeLocalStorageSet } from '../lib/storage';
 import type { MemoryCard, StudyDocument } from '../types';
 
 interface MemoryCardsViewProps {
@@ -43,6 +44,8 @@ interface MemoryCardsViewProps {
   onToggleStar: (cardId: string) => void;
   onDeleteCard: (cardId: string) => void;
   onRecordActivity: () => void;
+  onStorageWarning?: (message: string) => void;
+  embedded?: boolean;
 }
 
 type StudioMode = 'study' | 'match' | 'manage';
@@ -59,6 +62,8 @@ export function MemoryCardsView({
   onToggleStar,
   onDeleteCard,
   onRecordActivity,
+  onStorageWarning,
+  embedded = false,
 }: MemoryCardsViewProps) {
   const [mode, setMode] = useState<StudioMode>('study');
   const [selectedDeck, setSelectedDeck] = useState<string>('all');
@@ -249,10 +254,9 @@ export function MemoryCardsView({
     const nextState = computeNextSrsState(srsMap[activeCard.id], rating);
     const updated = { ...srsMap, [activeCard.id]: nextState };
     setSrsMap(updated);
-    try {
-      window.localStorage.setItem(SRS_STORAGE_KEY, JSON.stringify(updated));
-    } catch {
-      // ignore
+    const res = safeLocalStorageSet(SRS_STORAGE_KEY, JSON.stringify(updated));
+    if (!res.ok) {
+      onStorageWarning?.(res.reason);
     }
     onRecordActivity();
     if (filteredCards.length > 1) {
@@ -401,10 +405,9 @@ export function MemoryCardsView({
         onRecordActivity();
         setBestMatchSec((prev) => {
           const nextBest = prev === null ? matchElapsedSec : Math.min(prev, matchElapsedSec);
-          try {
-            window.localStorage.setItem(MATCH_BEST_KEY, String(nextBest));
-          } catch {
-            // ignore
+          const res = safeLocalStorageSet(MATCH_BEST_KEY, String(nextBest));
+          if (!res.ok) {
+            onStorageWarning?.(res.reason);
           }
           return nextBest;
         });
@@ -434,13 +437,19 @@ export function MemoryCardsView({
   };
 
   return (
-    <div className="mx-auto max-w-4xl px-4 py-10 sm:px-6">
+    <div className={embedded ? '' : 'mx-auto max-w-4xl px-4 py-10 sm:px-6'}>
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0 flex-1 max-w-xl">
-          <h1 className="font-display text-3xl font-semibold tracking-tight text-ink">
-            Memory cards
-          </h1>
+          {embedded ? (
+            <h2 className="font-display text-2xl font-semibold tracking-tight text-ink">
+              Memory cards
+            </h2>
+          ) : (
+            <h1 className="font-display text-3xl font-semibold tracking-tight text-ink">
+              Memory cards
+            </h1>
+          )}
           <p className="mt-1 text-sm text-ink-secondary">
             Build interactive 3D flip cards manually or from your notes, then review with SM-2 or
             Match mode.

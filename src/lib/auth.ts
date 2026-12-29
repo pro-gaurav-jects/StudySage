@@ -9,7 +9,23 @@ import {
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
 
-export const SCOPES = ['https://www.googleapis.com/auth/drive.readonly'] as const;
+export const SCOPES = [
+  'https://www.googleapis.com/auth/drive.readonly',
+  'https://www.googleapis.com/auth/drive.appdata',
+  'https://www.googleapis.com/auth/contacts.readonly',
+  'https://www.googleapis.com/auth/calendar.events',
+  'https://www.googleapis.com/auth/tasks',
+  'https://www.googleapis.com/auth/meetings.space.created',
+  'https://www.googleapis.com/auth/chat.spaces.readonly',
+  'https://www.googleapis.com/auth/chat.messages.readonly',
+  'https://www.googleapis.com/auth/chat.messages.create',
+  'https://www.googleapis.com/auth/forms.body',
+  'https://www.googleapis.com/auth/forms.responses.readonly',
+  'https://www.googleapis.com/auth/classroom.courses.readonly',
+  'https://www.googleapis.com/auth/classroom.coursework.me.readonly',
+  'https://www.googleapis.com/auth/classroom.courseworkmaterials.readonly',
+  'https://www.googleapis.com/auth/classroom.announcements.readonly',
+] as const;
 
 export interface AuthUser {
   uid: string;
@@ -18,8 +34,8 @@ export interface AuthUser {
   photoURL: string | null;
 }
 
-const app = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
-const auth = getAuth(app);
+export const app = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
+export const auth = getAuth(app);
 
 // Stored strictly in memory; never persisted to localStorage or sessionStorage.
 let cachedAccessToken: string | null = null;

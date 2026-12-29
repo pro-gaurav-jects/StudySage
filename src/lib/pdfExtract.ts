@@ -1,7 +1,8 @@
 import type { DocumentPage } from '../types';
 
-export const MAX_PDF_BYTES = 100 * 1024 * 1024; // 100 MB
-export const MAX_PDF_PAGES = 300;
+export const MAX_PDF_BYTES = 25 * 1024 * 1024; // 25 MB (parsed in browser)
+export const MAX_PDF_PAGES = 150;
+export const MAX_BROWSER_OCR_PAGES = 15; // Keeps browser OCR responsive on scanned PDFs
 
 export interface PdfExtractionResult {
   pages: DocumentPage[];
@@ -10,25 +11,15 @@ export interface PdfExtractionResult {
   wasOcrTranscribed?: boolean;
 }
 
-export function arrayBufferToBase64(buffer: ArrayBuffer): string {
-  const bytes = new Uint8Array(buffer);
-  let binary = '';
-  const chunkSize = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    const chunk = bytes.subarray(i, i + chunkSize);
-    binary += String.fromCharCode.apply(null, chunk as unknown as number[]);
-  }
-  return btoa(binary);
-}
-
 /**
  * Extracts text per page directly in the browser using open-source pdfjs-dist.
- * Scanned image-only PDFs and pages are preserved without hard rejections,
- * with automatic AI OCR transcription fallback via Gemini.
+ * When a PDF is scanned / image-only (minimal embedded text), runs 100% local
+ * browser-based OCR via tesseract.js—zero files leave the user's device and zero
+ * server or cloud API costs are incurred.
  */
 export async function extractPdfPages(file: File): Promise<PdfExtractionResult> {
   if (file.size > MAX_PDF_BYTES) {
-    throw new Error('PDF exceeds the 100 MB limit. Split the file or paste key sections.');
+    throw new Error('PDF exceeds the 25 MB limit. Split the file or paste key sections.');
   }
 
   const [pdfjs, workerModule] = await Promise.all([
@@ -44,19 +35,20 @@ export async function extractPdfPages(file: File): Promise<PdfExtractionResult> 
   const pages: DocumentPage[] = [];
   let totalExtractedChars = 0;
   const docTitle = file.name.replace(/\.pdf$/i, '').replace(/[-_]+/g, ' ');
+  let pdfDoc: Awaited<ReturnType<typeof pdfjs.getDocument>['promise']> | null = null;
 
   try {
     const loadingTask = pdfjs.getDocument({
       data: new Uint8Array(buffer),
     });
 
-    const pdf = await loadingTask.promise;
-    totalPagesInFile = pdf.numPages || 1;
+    pdfDoc = await loadingTask.promise;
+    totalPagesInFile = pdfDoc.numPages || 1;
     pagesToRead = Math.min(totalPagesInFile, MAX_PDF_PAGES);
 
     for (let p = 1; p <= pagesToRead; p++) {
       try {
-        const page = await pdf.getPage(p);
+        const page = await pdfDoc.getPage(p);
         const content = await page.getTextContent();
         const lines = content.items
           .map((item) => ('str' in item ? item.str : ''))
@@ -68,7 +60,6 @@ export async function extractPdfPages(file: File): Promise<PdfExtractionResult> 
           totalExtractedChars += lines.length;
           pages.push({ pageNumber: p, text: lines });
         } else {
-          // Keep a page record for scanned/image-only pages instead of discarding
           pages.push({
             pageNumber: p,
             text: `[Page ${p} · Scanned visual content from "${docTitle}"]`,
@@ -82,43 +73,70 @@ export async function extractPdfPages(file: File): Promise<PdfExtractionResult> 
       }
     }
   } catch (pdfErr) {
-    console.warn('Browser PDF parser encountered an issue, attempting direct AI OCR:', pdfErr);
+    console.warn('Browser PDF parser encountered an issue:', pdfErr);
   }
 
   let wasOcrTranscribed = false;
 
-  // If there was virtually no digital text layer (scanned/image-only PDF), run AI OCR
-  if (totalExtractedChars < 40) {
-    try {
-      const base64 = arrayBufferToBase64(buffer);
-      const res = await fetch('/api/ocr-pdf', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          pdfBase64: base64,
-          filename: file.name,
-          totalPages: totalPagesInFile,
-        }),
-      });
+  // Run 100% browser-based OCR with Tesseract.js for scanned / image-only PDFs
+  if (totalExtractedChars < 40 && pdfDoc && typeof document !== 'undefined') {
+    const ocrLimit = Math.min(pagesToRead, MAX_BROWSER_OCR_PAGES);
+    const { createWorker } = await import('tesseract.js');
+    let worker: Awaited<ReturnType<typeof createWorker>> | null = null;
 
-      if (res.ok) {
-        const data = (await res.json()) as { ok: boolean; pages?: DocumentPage[]; ocrUsed?: boolean };
-        if (data.ok && Array.isArray(data.pages) && data.pages.length > 0) {
-          pages.length = 0;
-          pages.push(...data.pages);
-          wasOcrTranscribed = Boolean(data.ocrUsed);
+    try {
+      worker = await createWorker('eng');
+      const ocrPages: DocumentPage[] = [];
+      let extractedOcrChars = 0;
+
+      for (let p = 1; p <= ocrLimit; p++) {
+        const page = await pdfDoc.getPage(p);
+        const viewport = page.getViewport({ scale: 1.5 });
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.floor(viewport.width));
+        canvas.height = Math.max(1, Math.floor(viewport.height));
+        const context = canvas.getContext('2d');
+        if (!context) continue;
+
+        await page.render({ canvas, canvasContext: context, viewport }).promise;
+        const result = await worker.recognize(canvas);
+        const text = (result.data.text ?? '').replace(/\s+/g, ' ').trim();
+
+        if (text.length > 0) {
+          extractedOcrChars += text.length;
+          ocrPages.push({ pageNumber: p, text });
+        } else {
+          ocrPages.push({
+            pageNumber: p,
+            text: `[Page ${p} · Scanned image from "${docTitle}" (no readable text detected)]`,
+          });
         }
+
+        // Release canvas memory promptly
+        canvas.width = 0;
+        canvas.height = 0;
       }
-    } catch {
-      // Fallback gracefully to already extracted or placeholder pages
+
+      if (extractedOcrChars >= 20 && ocrPages.length > 0) {
+        // Keep any remaining pages past MAX_BROWSER_OCR_PAGES as placeholders
+        const remaining = pages.slice(ocrLimit);
+        pages.length = 0;
+        pages.push(...ocrPages, ...remaining);
+        wasOcrTranscribed = true;
+      }
+    } catch (ocrErr) {
+      console.warn('Browser OCR could not complete:', ocrErr);
+    } finally {
+      if (worker) {
+        await worker.terminate().catch(() => {});
+      }
     }
   }
 
-  // Ensure there is always at least 1 page so the PDF is NEVER rejected
   if (pages.length === 0) {
     pages.push({
       pageNumber: 1,
-      text: `[Scanned Document: "${docTitle}"]\n(Scanned visual content indexed and ready for study, Q&A, and enhancement.)`,
+      text: `[Scanned Document: "${docTitle}"]\n(Could not extract readable text locally. You can paste key excerpts or try a clearer scan.)`,
     });
   }
 

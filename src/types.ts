@@ -36,7 +36,7 @@ export interface ScoredPassage extends PassageChunk {
 
 export type GroundingStatus = 'grounded' | 'extractive' | 'ungrounded' | 'refused';
 
-export type ProviderId = 'extractive' | 'gemini' | 'groq' | 'ollama';
+export type ProviderId = 'extractive' | 'ollama';
 
 export interface ProviderInfo {
   id: ProviderId;
@@ -148,4 +148,46 @@ export interface WorkspaceBackup {
   history: AnswerRecord[];
   feedback: AppFeedback[];
   minRelevance: number;
+}
+
+export type StudyGroupRole = 'owner' | 'editor' | 'viewer';
+
+export interface StudyGroupMember {
+  id: string;
+  name: string;
+  email: string;
+  photoUrl?: string;
+  role: StudyGroupRole;
+  addedAt: string;
+  source: 'google-contacts' | 'google-group' | 'manual';
+}
+
+export interface StudyGroupTask {
+  id: string;
+  title: string;
+  assigneeEmail?: string;
+  completed: boolean;
+  createdAt: string;
+}
+
+export interface StudyGroup {
+  id: string;
+  name: string;
+  description: string;
+  color: string;
+  createdAt: string;
+  updatedAt: string;
+  createdByEmail: string;
+  sourceGoogleGroupResourceName?: string;
+  members: StudyGroupMember[];
+  linkedDocIds: string[];
+  tasks: StudyGroupTask[];
+}
+
+export interface GroupSharePack {
+  schemaVersion: 1;
+  kind: 'studysage-group-pack';
+  exportedAt: string;
+  group: StudyGroup;
+  documents: StudyDocument[];
 }

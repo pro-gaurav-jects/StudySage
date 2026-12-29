@@ -33,11 +33,10 @@ export function sanitizePdfText(raw: string): string {
     .trim();
 }
 
-function formatProviderLabel(provider: AnswerRecord['providerUsed']): string {
-  if (provider === 'gemini') return 'Google Gemini';
-  if (provider === 'groq') return 'Groq';
+function formatProviderLabel(provider: string): string {
   if (provider === 'ollama') return 'Local Ollama';
-  return 'Extractive quotes';
+  if (provider === 'extractive') return 'Extractive quotes';
+  return 'Saved answer';
 }
 
 function formatStatusLabel(status: AnswerRecord['status']): string {

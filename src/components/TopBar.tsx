@@ -1,7 +1,7 @@
 import { LogOut, Moon, Sun, Upload } from 'lucide-react';
 import type { AuthUser } from '../lib/auth';
 
-export type NavTab = 'home' | 'ask' | 'practice' | 'cards' | 'notes';
+export type NavTab = 'home' | 'ask' | 'practice' | 'groups' | 'workspace';
 
 interface TopBarProps {
   activeTab: NavTab;
@@ -17,8 +17,8 @@ const NAV_ITEMS: { id: NavTab; label: string }[] = [
   { id: 'home', label: 'Home' },
   { id: 'ask', label: 'Ask' },
   { id: 'practice', label: 'Practice' },
-  { id: 'cards', label: 'Cards' },
-  { id: 'notes', label: 'Notes' },
+  { id: 'groups', label: 'Groups' },
+  { id: 'workspace', label: 'Workspace' },
 ];
 
 export function TopBar({

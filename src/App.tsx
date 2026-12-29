@@ -1,6 +1,8 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, Cloud, CloudOff, Download, Loader2, X } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { HomePage } from './components/HomePage';
+import { LegalDocumentView, type LegalDocType } from './components/LegalDocumentView';
 import { TopBar, type NavTab } from './components/TopBar';
 
 const AskView = lazy(() =>
@@ -8,6 +10,12 @@ const AskView = lazy(() =>
 );
 const MemoryCardsView = lazy(() =>
   import('./components/MemoryCardsView').then((m) => ({ default: m.MemoryCardsView })),
+);
+const GroupsView = lazy(() =>
+  import('./components/GroupsView').then((m) => ({ default: m.GroupsView })),
+);
+const WorkspaceView = lazy(() =>
+  import('./components/WorkspaceView').then((m) => ({ default: m.WorkspaceView })),
 );
 const NotesView = lazy(() =>
   import('./components/NotesView').then((m) => ({ default: m.NotesView })),
@@ -25,6 +33,15 @@ import {
   requestDriveAccess,
   type AuthUser,
 } from './lib/auth';
+import {
+  buildDriveBundle,
+  DriveSyncController,
+  formatBytes,
+  type DriveQuotaInfo,
+  type DriveSyncState,
+} from './lib/driveSync';
+import { safeLocalStorageSet } from './lib/storage';
+import type { MindMapData } from './lib/mindMap';
 import { SAMPLE_MEMORY_CARDS } from './data/sampleMemoryCards';
 import { buildInitialHistory, SAMPLE_DOCUMENTS } from './data/sampleNotes';
 import {
@@ -48,11 +65,13 @@ import type {
   AppFeedback,
   DailyUsage,
   DocumentPage,
+  GroupSharePack,
   MemoryCard,
   ProviderId,
   ProviderInfo,
   QuizCard,
   StudyDocument,
+  StudyGroup,
   WorkspaceBackup,
 } from './types';
 
@@ -69,6 +88,7 @@ const STORAGE_KEYS = {
   activityLog: 'studysage.activityLog.v1',
   studySeconds: 'studysage.studySeconds.v1',
   memoryCards: 'studysage.memoryCards.v1',
+  groups: 'studysage.groups.v1',
 };
 
 const DEFAULT_PROVIDERS: ProviderInfo[] = [
@@ -81,31 +101,13 @@ const DEFAULT_PROVIDERS: ProviderInfo[] = [
     privacyNote: 'Quotes matching lines directly from your notes with zero external requests.',
   },
   {
-    id: 'gemini',
-    label: 'Google Gemini',
-    model: 'gemini-3.5-flash-lite',
-    available: false,
-    reason: 'Checking server configuration...',
-    dataDestination: 'Google API servers',
-    privacyNote: 'Sent to Google servers for synthesis. Do not send confidential notes on a free tier.',
-  },
-  {
-    id: 'groq',
-    label: 'Groq',
-    model: 'llama-3.1-8b-instant',
-    available: false,
-    reason: 'GROQ_API_KEY not set',
-    dataDestination: 'Groq API servers',
-    privacyNote: 'Sent to Groq servers. Free-tier rate limits vary by account and model.',
-  },
-  {
     id: 'ollama',
     label: 'Local Ollama',
     model: 'llama3.2:3b',
     available: false,
     reason: 'Ollama not running locally',
     dataDestination: 'Local machine only',
-    privacyNote: 'Nothing leaves your machine. No daily question, upload, or per-minute limits.',
+    privacyNote: 'Free local AI running on your own computer. Nothing is sent to third-party APIs.',
   },
 ];
 
@@ -128,8 +130,21 @@ function loadJsonArray<T>(key: string, fallback: T[]): T[] {
   return Array.isArray(value) ? (value as T[]) : fallback;
 }
 
+function readLegalDocFromPath(): LegalDocType | null {
+  if (typeof window === 'undefined') return null;
+  const path = window.location.pathname.replace(/\/+$/, '').toLowerCase();
+  if (path === '/privacy' || path === '/privacy-policy') return 'privacy';
+  if (path === '/terms' || path === '/terms-of-service') return 'terms';
+  return null;
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('ask');
+  const [isUploadPanelOpen, setIsUploadPanelOpen] = useState(false);
+  const [legalDoc, setLegalDoc] = useState<LegalDocType | null>(() => readLegalDocFromPath());
+  const [legalMode, setLegalMode] = useState<'page' | 'modal'>(() =>
+    readLegalDocFromPath() ? 'page' : 'modal',
+  );
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     try {
       const saved = window.localStorage.getItem(STORAGE_KEYS.theme);
@@ -159,9 +174,10 @@ export default function App() {
       : { date: todayKey(), uploads: 0, questions: 0 };
   });
   const [providers, setProviders] = useState<ProviderInfo[]>(DEFAULT_PROVIDERS);
-  const [selectedProvider, setSelectedProvider] = useState<ProviderId>(() =>
-    loadJson<ProviderId>(STORAGE_KEYS.provider, 'extractive'),
-  );
+  const [selectedProvider, setSelectedProvider] = useState<ProviderId>(() => {
+    const saved = loadJson<string>(STORAGE_KEYS.provider, 'extractive');
+    return saved === 'ollama' ? 'ollama' : 'extractive';
+  });
   const [minRelevance, setMinRelevance] = useState<number>(() =>
     loadJson<number>(STORAGE_KEYS.threshold, DEFAULT_MIN_RELEVANCE),
   );
@@ -171,6 +187,9 @@ export default function App() {
   );
   const [memoryCards, setMemoryCards] = useState<MemoryCard[]>(() =>
     loadJsonArray<MemoryCard>(STORAGE_KEYS.memoryCards, SAMPLE_MEMORY_CARDS),
+  );
+  const [groups, setGroups] = useState<StudyGroup[]>(() =>
+    loadJsonArray<StudyGroup>(STORAGE_KEYS.groups, []),
   );
   const [activityLog, setActivityLog] = useState<Record<string, number>>(() => {
     const rawSeconds = loadJson<Record<string, number> | null>(STORAGE_KEYS.studySeconds, null);
@@ -194,6 +213,57 @@ export default function App() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [driveAccessToken, setDriveAccessToken] = useState<string | null>(() => getAccessToken());
 
+  const [syncStatus, setSyncStatus] = useState<DriveSyncState>('idle');
+  const [syncMessage, setSyncMessage] = useState<string>('');
+  const [driveQuota, setDriveQuota] = useState<DriveQuotaInfo | null>(null);
+  const [storageWarning, setStorageWarning] = useState<string | null>(null);
+  const [syncWarning, setSyncWarning] = useState<string | null>(null);
+  const [mindMaps, setMindMaps] = useState<Record<string, MindMapData>>(() =>
+    loadJson<Record<string, MindMapData>>('studysage_mindmaps_v1', {}),
+  );
+  const syncControllerRef = useRef<DriveSyncController | null>(null);
+  const isHydratingRemoteRef = useRef(false);
+  const latestLocalRef = useRef({
+    theme,
+    selectedProvider,
+    minRelevance,
+    usage,
+    activityLog,
+    documents,
+    history,
+    memoryCards,
+    customCards,
+    feedbackList,
+    mindMaps,
+    groups,
+  });
+
+  latestLocalRef.current = {
+    theme,
+    selectedProvider,
+    minRelevance,
+    usage,
+    activityLog,
+    documents,
+    history,
+    memoryCards,
+    customCards,
+    feedbackList,
+    mindMaps,
+    groups,
+  };
+
+  const handleStorageWarning = useCallback((message: string) => {
+    setStorageWarning(message);
+  }, []);
+
+  const persistLocal = useCallback((key: string, value: string) => {
+    const res = safeLocalStorageSet(key, value);
+    if (!res.ok) {
+      setStorageWarning(res.reason);
+    }
+  }, []);
+
   useEffect(() => {
     const unsubscribe = initAuth((user) => {
       setAuthUser(user);
@@ -204,37 +274,141 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (isCheckingAuth || !authUser) {
+      syncControllerRef.current?.dispose();
+      syncControllerRef.current = null;
+      setSyncStatus('idle');
+      setSyncMessage('');
+      setDriveQuota(null);
+      return;
+    }
+
+    if (!driveAccessToken) {
+      syncControllerRef.current?.dispose();
+      syncControllerRef.current = null;
+      setSyncStatus('needs-reconnect');
+      setSyncMessage('Reconnect Google Drive to sync');
+      return;
+    }
+
+    const controller = new DriveSyncController(driveAccessToken, {
+      onStatusChange: (status, message) => {
+        setSyncStatus(status);
+        setSyncMessage(message ?? '');
+      },
+      onQuota: (quota) => {
+        setDriveQuota(quota);
+      },
+      onTokenExpired: () => {
+        clearAccessToken();
+        setDriveAccessToken(null);
+      },
+      onRemoteBundle: (bundle) => {
+        isHydratingRemoteRef.current = true;
+        setTheme(bundle.theme);
+        setSelectedProvider(bundle.selectedProvider);
+        setMinRelevance(bundle.minRelevance);
+        if (bundle.usage?.date === todayKey()) {
+          setUsage(bundle.usage);
+        }
+        setActivityLog(bundle.activityLog);
+        setDocuments(bundle.documents);
+        setHistory(bundle.history);
+        setMemoryCards(bundle.memoryCards);
+        setCustomCards(bundle.customCards);
+        setFeedbackList(bundle.feedback);
+        if (bundle.mindMaps && typeof bundle.mindMaps === 'object') {
+          setMindMaps(bundle.mindMaps);
+        }
+        if (Array.isArray(bundle.groups)) {
+          setGroups(bundle.groups);
+        }
+        window.setTimeout(() => {
+          isHydratingRemoteRef.current = false;
+        }, 60);
+      },
+    });
+
+    syncControllerRef.current = controller;
+    const snap = latestLocalRef.current;
+    void controller.connect(
+      buildDriveBundle({
+        theme: snap.theme,
+        selectedProvider: snap.selectedProvider,
+        minRelevance: snap.minRelevance,
+        usage: snap.usage,
+        activityLog: snap.activityLog,
+        documents: snap.documents,
+        history: snap.history,
+        memoryCards: snap.memoryCards,
+        customCards: snap.customCards,
+        feedback: snap.feedbackList,
+        mindMaps: snap.mindMaps,
+        groups: snap.groups,
+      }),
+    );
+
+    return () => {
+      controller.dispose();
+      if (syncControllerRef.current === controller) {
+        syncControllerRef.current = null;
+      }
+    };
+  }, [authUser, driveAccessToken, isCheckingAuth]);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      const next = readLegalDocFromPath();
+      setLegalDoc(next);
+      setLegalMode(next ? 'page' : 'modal');
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  const openLegal = (doc: LegalDocType, mode: 'page' | 'modal' = 'page') => {
+    setLegalDoc(doc);
+    setLegalMode(mode);
+    const targetPath = doc === 'privacy' ? '/privacy' : '/terms';
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState({ legal: doc }, '', targetPath);
+    }
+    if (mode === 'page') {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  };
+
+  const changeLegalDoc = (doc: LegalDocType) => {
+    setLegalDoc(doc);
+    const targetPath = doc === 'privacy' ? '/privacy' : '/terms';
+    if (window.location.pathname !== targetPath) {
+      window.history.replaceState({ legal: doc }, '', targetPath);
+    }
+  };
+
+  const closeLegal = () => {
+    setLegalDoc(null);
+    if (readLegalDocFromPath()) {
+      window.history.pushState({}, '', '/');
+    }
+  };
+
+  useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
-    try {
-      window.localStorage.setItem(STORAGE_KEYS.theme, theme);
-    } catch {
-      // ignore
-    }
-  }, [theme]);
+    persistLocal(STORAGE_KEYS.theme, theme);
+  }, [theme, persistLocal]);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEYS.customCards, JSON.stringify(customCards));
-    } catch {
-      // ignore
-    }
-  }, [customCards]);
+    persistLocal(STORAGE_KEYS.customCards, JSON.stringify(customCards));
+  }, [customCards, persistLocal]);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEYS.memoryCards, JSON.stringify(memoryCards));
-    } catch {
-      // ignore
-    }
-  }, [memoryCards]);
+    persistLocal(STORAGE_KEYS.memoryCards, JSON.stringify(memoryCards));
+  }, [memoryCards, persistLocal]);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEYS.studySeconds, JSON.stringify(activityLog));
-    } catch {
-      // ignore
-    }
-  }, [activityLog]);
+    persistLocal(STORAGE_KEYS.studySeconds, JSON.stringify(activityLog));
+  }, [activityLog, persistLocal]);
 
   const flushStudySeconds = (minDeltaSeconds = 0) => {
     if (typeof document === 'undefined' || document.visibilityState !== 'visible') return;
@@ -313,58 +487,79 @@ export default function App() {
     }, 100);
   };
 
+  const handleOpenUploadInAsk = () => {
+    setActiveTab('ask');
+    setIsUploadPanelOpen(true);
+    window.setTimeout(() => {
+      document.getElementById('ask-upload-notes')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 100);
+  };
+
   const customCardAnswerIds = useMemo(
     () => new Set(customCards.map((c) => c.sourceAnswerId).filter(Boolean) as string[]),
     [customCards],
   );
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEYS.docs, JSON.stringify(documents));
-    } catch {
-      // ignore quota failures
-    }
-  }, [documents]);
+    persistLocal(STORAGE_KEYS.docs, JSON.stringify(documents));
+  }, [documents, persistLocal]);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEYS.history, JSON.stringify(history));
-    } catch {
-      // ignore
-    }
-  }, [history]);
+    persistLocal(STORAGE_KEYS.history, JSON.stringify(history));
+  }, [history, persistLocal]);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEYS.feedback, JSON.stringify(feedbackList));
-    } catch {
-      // ignore
-    }
-  }, [feedbackList]);
+    persistLocal(STORAGE_KEYS.feedback, JSON.stringify(feedbackList));
+  }, [feedbackList, persistLocal]);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEYS.usage, JSON.stringify(usage));
-    } catch {
-      // ignore
-    }
-  }, [usage]);
+    persistLocal(STORAGE_KEYS.usage, JSON.stringify(usage));
+  }, [usage, persistLocal]);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEYS.provider, JSON.stringify(selectedProvider));
-    } catch {
-      // ignore
-    }
-  }, [selectedProvider]);
+    persistLocal(STORAGE_KEYS.provider, JSON.stringify(selectedProvider));
+  }, [selectedProvider, persistLocal]);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEYS.threshold, JSON.stringify(minRelevance));
-    } catch {
-      // ignore
-    }
-  }, [minRelevance]);
+    persistLocal(STORAGE_KEYS.threshold, JSON.stringify(minRelevance));
+  }, [minRelevance, persistLocal]);
+
+  useEffect(() => {
+    persistLocal(STORAGE_KEYS.groups, JSON.stringify(groups));
+  }, [groups, persistLocal]);
+
+  useEffect(() => {
+    if (isHydratingRemoteRef.current || !syncControllerRef.current) return;
+    syncControllerRef.current.scheduleSave(
+      buildDriveBundle({
+        theme,
+        selectedProvider,
+        minRelevance,
+        usage,
+        activityLog,
+        documents,
+        history,
+        memoryCards,
+        customCards,
+        feedback: feedbackList,
+        mindMaps,
+        groups,
+      }),
+    );
+  }, [
+    theme,
+    selectedProvider,
+    minRelevance,
+    usage,
+    activityLog,
+    documents,
+    history,
+    memoryCards,
+    customCards,
+    feedbackList,
+    mindMaps,
+    groups,
+  ]);
 
   useEffect(() => {
     let active = true;
@@ -382,8 +577,8 @@ export default function App() {
         if (!active) return;
         setProviders((prev) =>
           prev.map((p) =>
-            p.id === 'gemini'
-              ? { ...p, available: false, reason: 'Preview backend unreachable' }
+            p.id === 'ollama'
+              ? { ...p, available: false, reason: 'Local backend unreachable' }
               : p,
           ),
         );
@@ -520,16 +715,55 @@ export default function App() {
     setCustomCards([]);
     setMemoryCards([]);
     setActivityLog({});
+    setMindMaps({});
+    setGroups([]);
     setUsage({ date: todayKey(), uploads: 0, questions: 0 });
     setMinRelevance(DEFAULT_MIN_RELEVANCE);
+    setStorageWarning(null);
+    setSyncWarning(null);
+    void syncControllerRef.current?.deleteCloudFile();
     try {
       for (const key of Object.values(STORAGE_KEYS)) {
         window.localStorage.removeItem(key);
       }
+      window.localStorage.removeItem('studysage_mindmaps_v1');
     } catch {
       // ignore
     }
   };
+
+  const handleMindMapSaved = useCallback((docId: string, map: MindMapData) => {
+    setMindMaps((prev) => ({ ...prev, [docId]: map }));
+  }, []);
+
+  const handleCreateGroup = useCallback((group: StudyGroup) => {
+    setGroups((prev) => [group, ...prev]);
+  }, []);
+
+  const handleUpdateGroup = useCallback((group: StudyGroup) => {
+    setGroups((prev) => prev.map((g) => (g.id === group.id ? group : g)));
+  }, []);
+
+  const handleDeleteGroup = useCallback((groupId: string) => {
+    setGroups((prev) => prev.filter((g) => g.id !== groupId));
+  }, []);
+
+  const handleImportSharePack = useCallback((pack: GroupSharePack) => {
+    if (pack.documents.length > 0) {
+      setDocuments((prev) => {
+        const existingIds = new Set(prev.map((d) => d.id));
+        const fresh = pack.documents.filter((d) => !existingIds.has(d.id));
+        return fresh.length > 0 ? [...fresh, ...prev] : prev;
+      });
+    }
+    setGroups((prev) => {
+      const idx = prev.findIndex((g) => g.id === pack.group.id);
+      if (idx === -1) return [pack.group, ...prev];
+      const next = [...prev];
+      next[idx] = pack.group;
+      return next;
+    });
+  }, []);
 
   const incrementQuestionUsage = () => {
     const today = todayKey();
@@ -562,7 +796,7 @@ export default function App() {
       const { matched } = retrievePassages(question, chunkIndex, 4, minRelevance);
       const passagesToSend = matched;
 
-      if (providerToUse === 'gemini' || providerToUse === 'groq' || providerToUse === 'ollama') {
+      if (providerToUse === 'ollama') {
         const controller = new AbortController();
         streamAbortRef.current = controller;
         setStreamingState({ question, text: '', provider: providerToUse });
@@ -787,6 +1021,7 @@ export default function App() {
 
   const handleAskFromStudyGuide = (question: string) => {
     setActiveTab('ask');
+    setIsUploadPanelOpen(false);
     void handleAsk(question);
   };
 
@@ -855,6 +1090,17 @@ export default function App() {
     }
   };
 
+  if (legalDoc && legalMode === 'page') {
+    return (
+      <LegalDocumentView
+        activeDoc={legalDoc}
+        onChangeDoc={changeLegalDoc}
+        onClose={closeLegal}
+        mode="page"
+      />
+    );
+  }
+
   if (isCheckingAuth) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-canvas text-ink">
@@ -868,16 +1114,27 @@ export default function App() {
 
   if (!authUser) {
     return (
-      <HomePage
-        isAuthenticated={false}
-        onSignIn={() => void handleGoogleSignIn()}
-        isSigningIn={isSigningIn}
-        authError={authError}
-        theme={theme}
-        onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
-        feedbackList={feedbackList}
-        onSubmitFeedback={handleSubmitFeedback}
-      />
+      <>
+        <HomePage
+          isAuthenticated={false}
+          onSignIn={() => void handleGoogleSignIn()}
+          isSigningIn={isSigningIn}
+          authError={authError}
+          theme={theme}
+          onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+          feedbackList={feedbackList}
+          onSubmitFeedback={handleSubmitFeedback}
+          onOpenLegal={(doc) => openLegal(doc, 'page')}
+        />
+        {legalDoc && (
+          <LegalDocumentView
+            activeDoc={legalDoc}
+            onChangeDoc={changeLegalDoc}
+            onClose={closeLegal}
+            mode="modal"
+          />
+        )}
+      </>
     );
   }
 
@@ -886,7 +1143,7 @@ export default function App() {
       <TopBar
         activeTab={activeTab}
         onSelectTab={setActiveTab}
-        onOpenUpload={() => setActiveTab('notes')}
+        onOpenUpload={handleOpenUploadInAsk}
         theme={theme}
         onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
         user={authUser}
@@ -894,6 +1151,42 @@ export default function App() {
       />
 
       <main className="flex-1">
+        {(storageWarning || syncWarning) && (
+          <div className="mx-auto max-w-[1360px] px-4 pt-3 sm:px-6 lg:px-8">
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-50 px-4 py-2.5 text-xs text-amber-950 dark:bg-amber-950/40 dark:text-amber-100"
+            >
+              <div className="flex min-w-0 flex-1 items-start gap-2">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                <span className="leading-relaxed">
+                  {storageWarning ?? syncWarning}
+                </span>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleExportBackup}
+                  className="inline-flex items-center gap-1 rounded-lg border border-amber-600/30 bg-white/80 px-2.5 py-1 text-[11px] font-semibold text-amber-900 transition-colors hover:bg-white dark:bg-amber-900/50 dark:text-amber-100 dark:hover:bg-amber-900/80"
+                >
+                  <Download className="h-3 w-3" aria-hidden="true" />
+                  Export backup
+                </button>
+                <button
+                  type="button"
+                  aria-label="Dismiss warning"
+                  onClick={() => {
+                    setStorageWarning(null);
+                    setSyncWarning(null);
+                  }}
+                  className="rounded-md p-1 text-amber-700 hover:bg-amber-200/50 dark:text-amber-300 dark:hover:bg-amber-900/60"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
         <ErrorBoundary onResetSamples={handleResetSamples}>
         <Suspense
           fallback={
@@ -906,11 +1199,12 @@ export default function App() {
           <HomePage
             isAuthenticated
             onOpenWorkspace={() => setActiveTab('ask')}
-            onOpenNotes={() => setActiveTab('notes')}
+            onOpenNotes={handleOpenUploadInAsk}
             theme={theme}
             onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
             feedbackList={feedbackList}
             onSubmitFeedback={handleSubmitFeedback}
+            onOpenLegal={(doc) => openLegal(doc, 'modal')}
           />
         )}
 
@@ -923,7 +1217,7 @@ export default function App() {
             onToggleDocument={handleToggleDocument}
             onToggleAllDocuments={handleToggleAllDocuments}
             onDeleteDocument={handleDeleteDocument}
-            onOpenUpload={() => setActiveTab('notes')}
+            onOpenUpload={handleOpenUploadInAsk}
             history={history}
             onAsk={handleAsk}
             onRateAnswer={handleRateAnswer}
@@ -943,6 +1237,31 @@ export default function App() {
             onDismissError={() => setAskError(null)}
             usage={usage}
             minRelevance={minRelevance}
+            isUploadPanelOpen={isUploadPanelOpen}
+            onToggleUploadPanel={() => setIsUploadPanelOpen((prev) => !prev)}
+            uploadPanel={
+              <NotesView
+                embedded
+                documents={documents}
+                usage={usage}
+                unlimited={isUnlimitedForProvider(selectedProvider)}
+                accessToken={driveAccessToken}
+                onRequestDriveAccess={handleRequestDriveAccess}
+                onTokenExpired={handleDriveTokenExpired}
+                onAddDocument={handleAddDocument}
+                onToggleDocument={handleToggleDocument}
+                onDeleteDocument={handleDeleteDocument}
+                onRenameDocument={handleRenameDocument}
+                onAskQuestion={handleAskFromStudyGuide}
+                onResetSamples={handleResetSamples}
+                onExportBackup={handleExportBackup}
+                onImportBackup={handleImportBackup}
+                onDeleteAllData={handleDeleteAllData}
+                onStorageWarning={handleStorageWarning}
+                onMindMapSaved={handleMindMapSaved}
+                remoteMindMaps={mindMaps}
+              />
+            }
           />
         )}
 
@@ -957,40 +1276,48 @@ export default function App() {
             onDeleteCustomCard={handleDeleteCustomCard}
             onRecordActivity={recordStudyActivity}
             onGenerateQuiz={handleGenerateQuiz}
-            onGoToNotes={() => setActiveTab('notes')}
+            onGoToNotes={handleOpenUploadInAsk}
+            onStorageWarning={handleStorageWarning}
+            memoryCardCount={memoryCards.length}
+            memoryCardsPanel={
+              <MemoryCardsView
+                embedded
+                cards={memoryCards}
+                documents={documents}
+                onCreateCard={handleCreateMemoryCard}
+                onCreateCardsBulk={handleCreateMemoryCardsBulk}
+                onUpdateCard={handleUpdateMemoryCard}
+                onToggleStar={handleToggleMemoryStar}
+                onDeleteCard={handleDeleteMemoryCard}
+                onRecordActivity={recordStudyActivity}
+                onStorageWarning={handleStorageWarning}
+              />
+            }
           />
         )}
 
-        {activeTab === 'cards' && (
-          <MemoryCardsView
-            cards={memoryCards}
-            documents={documents}
-            onCreateCard={handleCreateMemoryCard}
-            onCreateCardsBulk={handleCreateMemoryCardsBulk}
-            onUpdateCard={handleUpdateMemoryCard}
-            onToggleStar={handleToggleMemoryStar}
-            onDeleteCard={handleDeleteMemoryCard}
-            onRecordActivity={recordStudyActivity}
-          />
-        )}
-
-        {activeTab === 'notes' && (
-          <NotesView
-            documents={documents}
-            usage={usage}
-            unlimited={isUnlimitedForProvider(selectedProvider)}
+        {activeTab === 'groups' && (
+          <GroupsView
+            user={authUser}
             accessToken={driveAccessToken}
-            onRequestDriveAccess={handleRequestDriveAccess}
+            onRequestGoogleAccess={handleRequestDriveAccess}
             onTokenExpired={handleDriveTokenExpired}
+            groups={groups}
+            documents={documents}
+            onCreateGroup={handleCreateGroup}
+            onUpdateGroup={handleUpdateGroup}
+            onDeleteGroup={handleDeleteGroup}
+            onImportSharePack={handleImportSharePack}
+          />
+        )}
+
+        {activeTab === 'workspace' && (
+          <WorkspaceView
+            accessToken={driveAccessToken}
+            onRequestGoogleAccess={handleRequestDriveAccess}
+            onTokenExpired={handleDriveTokenExpired}
+            groups={groups}
             onAddDocument={handleAddDocument}
-            onToggleDocument={handleToggleDocument}
-            onDeleteDocument={handleDeleteDocument}
-            onRenameDocument={handleRenameDocument}
-            onAskQuestion={handleAskFromStudyGuide}
-            onResetSamples={handleResetSamples}
-            onExportBackup={handleExportBackup}
-            onImportBackup={handleImportBackup}
-            onDeleteAllData={handleDeleteAllData}
           />
         )}
         </Suspense>
@@ -1000,12 +1327,94 @@ export default function App() {
       {activeTab !== 'home' && (
         <footer className="border-t border-line bg-surface">
           <div className="mx-auto flex max-w-[1360px] flex-wrap items-center justify-between gap-2 px-4 py-4 text-xs text-ink-muted sm:px-6 lg:px-8">
-            <span>StudySage · Free &amp; open-source stack · MIT License</span>
-            <span className="tabular-nums">
-              {documents.length} documents · {chunkIndex.length} active passages
-            </span>
+            <div className="flex flex-wrap items-center gap-3">
+              <span>StudySage · Free &amp; open-source stack · MIT License</span>
+              {syncStatus !== 'idle' && (
+                <span
+                  className={`inline-flex items-center gap-1.5 ${
+                    syncStatus === 'error'
+                      ? 'text-red-600 dark:text-red-400'
+                      : syncStatus === 'offline' || syncStatus === 'needs-reconnect'
+                        ? 'text-amber-700 dark:text-amber-400'
+                        : 'text-spruce'
+                  }`}
+                  title={
+                    driveQuota?.limitBytes
+                      ? `Google Drive storage: ${formatBytes(driveQuota.usageBytes)} / ${formatBytes(driveQuota.limitBytes)}`
+                      : syncMessage || undefined
+                  }
+                >
+                  {(syncStatus === 'connecting' || syncStatus === 'syncing') && (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  )}
+                  {syncStatus === 'synced' && (
+                    <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  {(syncStatus === 'offline' || syncStatus === 'needs-reconnect') && (
+                    <CloudOff className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  {syncStatus === 'error' && (
+                    <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  <span>
+                    {syncMessage ||
+                      (syncStatus === 'synced' ? 'Synced to your Google Drive' : 'Syncing...')}
+                  </span>
+                  {driveQuota?.limitBytes && syncStatus === 'synced' && (
+                    <span className="text-ink-muted">
+                      · {formatBytes(driveQuota.usageBytes)} / {formatBytes(driveQuota.limitBytes)} Drive
+                    </span>
+                  )}
+                  {syncStatus === 'needs-reconnect' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void handleRequestDriveAccess().catch((err: unknown) => {
+                          setSyncWarning(
+                            err instanceof Error
+                              ? err.message
+                              : 'Could not reconnect Google Drive right now.',
+                          );
+                        });
+                      }}
+                      className="ml-1 font-semibold underline decoration-amber-600/60 underline-offset-2 hover:text-amber-900 dark:hover:text-amber-200"
+                    >
+                      Reconnect
+                    </button>
+                  )}
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-4">
+              <button
+                type="button"
+                onClick={() => openLegal('privacy', 'modal')}
+                className="transition-colors hover:text-ink"
+              >
+                Privacy Policy
+              </button>
+              <button
+                type="button"
+                onClick={() => openLegal('terms', 'modal')}
+                className="transition-colors hover:text-ink"
+              >
+                Terms of Service
+              </button>
+              <span className="tabular-nums">
+                {documents.length} documents · {chunkIndex.length} active passages
+              </span>
+            </div>
           </div>
         </footer>
+      )}
+
+      {legalDoc && (
+        <LegalDocumentView
+          activeDoc={legalDoc}
+          onChangeDoc={changeLegalDoc}
+          onClose={closeLegal}
+          mode="modal"
+        />
       )}
     </div>
   );

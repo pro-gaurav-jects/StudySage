@@ -38,7 +38,7 @@ test('buildQaPdfData orders questions chronologically and counts cited vs refuse
       question: 'Where do light-dependent reactions happen?',
       answer: 'On the thylakoid membrane [1].',
       status: 'grounded',
-      providerUsed: 'gemini',
+      providerUsed: 'ollama',
       latencyMs: 1200,
       citations: [
         {
@@ -66,7 +66,7 @@ test('buildQaPdfData orders questions chronologically and counts cited vs refuse
   assert.equal(data.sections.length, 2);
   assert.equal(data.sections[0].index, 1);
   assert.equal(data.sections[0].question, 'Where do light-dependent reactions happen?');
-  assert.match(data.sections[0].metaLine, /Google Gemini/);
+  assert.match(data.sections[0].metaLine, /Local Ollama/);
   assert.match(data.sections[0].metaLine, /1200 ms/);
   assert.equal(data.sections[0].sources[0], '[1] Photosynthesis Notes (page 1, score 0.77)');
   assert.equal(data.sections[1].index, 2);

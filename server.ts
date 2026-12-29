@@ -4,7 +4,6 @@ import dns from 'dns/promises';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI } from '@google/genai';
 import {
   extractReadableTextFromHtml,
   extractYouTubeCaptionUrl,
@@ -14,14 +13,10 @@ import {
   rewriteOnlineSourceUrl,
   validateOnlineUrl,
 } from './src/lib/onlineImport.ts';
-import { normalizeMindMapData } from './src/lib/mindMap.ts';
 import {
   extractCited,
-  parseOcrPages,
   SlidingWindowRateLimiter,
   validateAskPayload,
-  validateEnhancePayload,
-  validateMindMapPayload,
   withRetry,
 } from './src/lib/serverUtils.ts';
 
@@ -29,22 +24,12 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT ?? 3000);
-const GEMINI_API_KEY = (process.env.GEMINI_API_KEY ?? '').trim();
-const GROQ_API_KEY = (process.env.GROQ_API_KEY ?? '').trim();
-const GROQ_MODEL = (process.env.GROQ_MODEL ?? 'llama-3.1-8b-instant').trim();
 const OLLAMA_BASE_URL = (process.env.OLLAMA_BASE_URL ?? 'http://localhost:11434').trim().replace(/\/+$/, '');
 const OLLAMA_MODEL = (process.env.OLLAMA_MODEL ?? 'llama3.2:3b').trim();
 const RATE_LIMIT_PER_MINUTE = Math.max(
-  5,
-  Number.parseInt(process.env.RATE_LIMIT_PER_MINUTE ?? '12', 10) || 12,
+  2,
+  Number.parseInt(process.env.RATE_LIMIT_PER_MINUTE ?? '10', 10) || 10,
 );
-
-const ai = GEMINI_API_KEY
-  ? new GoogleGenAI({
-      apiKey: GEMINI_API_KEY,
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-    })
-  : null;
 
 const limiter = new SlidingWindowRateLimiter(RATE_LIMIT_PER_MINUTE, 60_000);
 const startedAt = Date.now();
@@ -92,25 +77,7 @@ async function getProviderStatuses() {
       model: 'Hybrid cosine + BM25',
       available: true,
       dataDestination: 'Stays in your browser',
-      privacyNote: 'Quotes the best-matching lines directly from your notes. Zero external requests.',
-    },
-    {
-      id: 'gemini',
-      label: 'Google Gemini',
-      model: 'gemini-3.5-flash-lite',
-      available: Boolean(GEMINI_API_KEY && ai),
-      reason: GEMINI_API_KEY ? undefined : 'GEMINI_API_KEY not configured',
-      dataDestination: 'Google API servers',
-      privacyNote: 'Sent to Google servers for synthesis. Do not send confidential notes on a free tier.',
-    },
-    {
-      id: 'groq',
-      label: 'Groq',
-      model: GROQ_MODEL,
-      available: Boolean(GROQ_API_KEY),
-      reason: GROQ_API_KEY ? undefined : 'GROQ_API_KEY not set',
-      dataDestination: 'Groq API servers',
-      privacyNote: 'Sent to Groq servers. Free-tier rate limits vary by account and model.',
+      privacyNote: 'Quotes matching lines directly from your notes with zero external requests.',
     },
     {
       id: 'ollama',
@@ -119,50 +86,13 @@ async function getProviderStatuses() {
       available: ollamaReady,
       reason: ollamaReady ? undefined : 'Ollama not running locally',
       dataDestination: 'Local machine only',
-      privacyNote: 'Nothing leaves your machine. No daily question, upload, or per-minute limits.',
+      privacyNote: 'Free local AI running on your own computer. Nothing is sent to third-party APIs.',
     },
   ];
 }
 
 const SYSTEM_PROMPT =
-  'You are StudySage, an expert academic study assistant. Answer the user question promptly and directly using your knowledge base and retrieved student notes. When relevant passages exist, cite them inline with bracketed numbers like [1] or [2]. If the answer is not in the student notes, provide a direct answer and briefly mention that the detail was not found in the notes. Keep answers direct and concise (2 to 3 sentences max) to ensure fast delivery.';
-
-async function askGroq(question: string, formattedPassages: string): Promise<string> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 15_000);
-  try {
-    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      signal: controller.signal,
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${GROQ_API_KEY}`,
-      },
-      body: JSON.stringify({
-        model: GROQ_MODEL,
-        temperature: 0.2,
-        messages: [
-          { role: 'system', content: SYSTEM_PROMPT },
-          {
-            role: 'user',
-            content: `Question: ${question}\n\nRetrieved passages:\n${formattedPassages}`,
-          },
-        ],
-      }),
-    });
-    if (!res.ok) {
-      throw new Error(`Groq returned HTTP ${res.status}`);
-    }
-    const data = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-    };
-    const text = (data.choices?.[0]?.message?.content ?? '').trim();
-    if (!text) throw new Error('Groq returned an empty response');
-    return text;
-  } finally {
-    clearTimeout(timeout);
-  }
-}
+  'You are StudySage, an expert academic study assistant. Answer the user question promptly and directly using the retrieved student notes. When relevant passages exist, cite them inline with bracketed numbers like [1] or [2]. If the answer is not in the student notes, briefly mention that the detail was not found in the notes. Keep answers direct and concise (2 to 3 sentences max).';
 
 async function askOllama(question: string, formattedPassages: string): Promise<string> {
   const controller = new AbortController();
@@ -200,8 +130,8 @@ async function createApp() {
   const app = express();
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '100mb' }));
-  app.use(express.urlencoded({ extended: true, limit: '100mb' }));
+  app.use(express.json({ limit: '8mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '8mb' }));
 
   // Safe security headers (iframe-friendly: no X-Frame-Options) + request id + structured logs
   app.use((req: Request, res: Response, next: NextFunction) => {
@@ -295,6 +225,19 @@ async function createApp() {
   });
 
   app.post('/api/ask', async (req: Request, res: Response) => {
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    const decision = limiter.check(clientIp);
+    res.setHeader('RateLimit-Limit', String(RATE_LIMIT_PER_MINUTE));
+    res.setHeader('RateLimit-Remaining', String(decision.remaining));
+    res.setHeader('RateLimit-Reset', String(Math.ceil((decision.resetAtMs - Date.now()) / 1000)));
+    if (!decision.allowed) {
+      metrics.rateLimitedTotal++;
+      res.status(429).json({
+        error: `Rate limit exceeded (${RATE_LIMIT_PER_MINUTE} requests per minute). Wait a moment or use No model (Extractive).`,
+      });
+      return;
+    }
+
     const validated = validateAskPayload(req.body);
     if (!validated.ok) {
       res.status(400).json({ error: validated.error });
@@ -302,24 +245,6 @@ async function createApp() {
     }
 
     const { question, provider, passages } = validated;
-
-    // Local Ollama stays on your machine, so skip the cloud per-minute rate cap
-    if (provider !== 'ollama') {
-      const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
-      const decision = limiter.check(clientIp);
-      res.setHeader('RateLimit-Limit', String(RATE_LIMIT_PER_MINUTE));
-      res.setHeader('RateLimit-Remaining', String(decision.remaining));
-      res.setHeader('RateLimit-Reset', String(Math.ceil((decision.resetAtMs - Date.now()) / 1000)));
-
-      if (!decision.allowed) {
-        metrics.rateLimitedTotal++;
-        res.status(429).json({
-          error: `Rate limit exceeded (${RATE_LIMIT_PER_MINUTE} requests per minute). Wait a moment or use local Ollama / Extractive quotes.`,
-        });
-        return;
-      }
-    }
-
     const formattedPassages = passages
       .map((p) => `[${p.citationIndex}] (${p.docTitle}, page ${p.pageNumber})\n${p.text}`)
       .join('\n\n');
@@ -328,47 +253,7 @@ async function createApp() {
     const started = Date.now();
 
     try {
-      let answerText = '';
-
-      if (provider === 'gemini') {
-        if (!ai) {
-          metrics.askErrorsTotal++;
-          res.status(503).json({
-            error: 'Google Gemini is not configured on the server. Switch to No model (Extractive) to quote your notes directly.',
-          });
-          return;
-        }
-        const interactionInput = formattedPassages
-          ? `Question: ${question}\n\nRetrieved passages:\n${formattedPassages}`
-          : `Question: ${question}\n\n(No matching passages found in student notes.)`;
-
-        answerText = await withRetry(async () => {
-          const interaction = await ai.interactions.create({
-            model: 'gemini-3.5-flash-lite',
-            system_instruction: SYSTEM_PROMPT,
-            input: interactionInput,
-            store: false,
-            generation_config: {
-              thinking_level: 'minimal',
-            },
-          });
-          const text = (interaction.output_text ?? '').trim();
-          if (!text) throw new Error('Gemini returned an empty response');
-          return text;
-        }, 2, 300);
-      } else if (provider === 'groq') {
-        if (!GROQ_API_KEY) {
-          metrics.askErrorsTotal++;
-          res.status(503).json({
-            error: 'Groq is not configured on the server. Switch to No model (Extractive) or Google Gemini.',
-          });
-          return;
-        }
-        answerText = await withRetry(() => askGroq(question, formattedPassages), 2, 300);
-      } else {
-        answerText = await withRetry(() => askOllama(question, formattedPassages), 2, 300);
-      }
-
+      const answerText = await withRetry(() => askOllama(question, formattedPassages), 2, 300);
       const latency = Date.now() - started;
       metrics.askLatencyMsSum += latency;
       metrics.askLatencyCount++;
@@ -384,16 +269,27 @@ async function createApp() {
     } catch (err: unknown) {
       metrics.askErrorsTotal++;
       const message = err instanceof Error ? err.message : 'Unexpected upstream error';
-      logJson('warn', { event: 'upstream_provider_error', provider, error: message });
-      const label =
-        provider === 'gemini' ? 'Google Gemini' : provider === 'groq' ? 'Groq' : 'Local Ollama';
+      logJson('warn', { event: 'ollama_provider_error', provider, error: message });
       res.status(502).json({
-        error: `${label} request failed. You can retry or switch to No model (Extractive) to quote your notes directly.`,
+        error: 'Local Ollama request failed. Make sure Ollama is running on your machine, or switch to No model (Extractive).',
       });
     }
   });
 
   app.post('/api/ask/stream', async (req: Request, res: Response) => {
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    const decision = limiter.check(clientIp);
+    res.setHeader('RateLimit-Limit', String(RATE_LIMIT_PER_MINUTE));
+    res.setHeader('RateLimit-Remaining', String(decision.remaining));
+    res.setHeader('RateLimit-Reset', String(Math.ceil((decision.resetAtMs - Date.now()) / 1000)));
+    if (!decision.allowed) {
+      metrics.rateLimitedTotal++;
+      res.status(429).json({
+        error: `Rate limit exceeded (${RATE_LIMIT_PER_MINUTE} requests per minute). Wait a moment or use No model (Extractive).`,
+      });
+      return;
+    }
+
     const validated = validateAskPayload(req.body);
     if (!validated.ok) {
       res.status(400).json({ error: validated.error });
@@ -401,30 +297,6 @@ async function createApp() {
     }
 
     const { question, provider, passages } = validated;
-    if (provider !== 'ollama') {
-      const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
-      const decision = limiter.check(clientIp);
-      res.setHeader('RateLimit-Limit', String(RATE_LIMIT_PER_MINUTE));
-      res.setHeader('RateLimit-Remaining', String(decision.remaining));
-      res.setHeader('RateLimit-Reset', String(Math.ceil((decision.resetAtMs - Date.now()) / 1000)));
-      if (!decision.allowed) {
-        metrics.rateLimitedTotal++;
-        res.status(429).json({
-          error: `Rate limit exceeded (${RATE_LIMIT_PER_MINUTE} requests per minute). Wait a moment or use No model (Extractive).`,
-        });
-        return;
-      }
-    }
-
-    if (provider === 'gemini' && !ai) {
-      res.status(503).json({ error: 'Google Gemini is not configured on the server.' });
-      return;
-    }
-    if (provider === 'groq' && !GROQ_API_KEY) {
-      res.status(503).json({ error: 'Groq is not configured on the server.' });
-      return;
-    }
-
     const formattedPassages = passages
       .map((p) => `[${p.citationIndex}] (${p.docTitle}, page ${p.pageNumber})\n${p.text}`)
       .join('\n\n');
@@ -448,94 +320,10 @@ async function createApp() {
 
     metrics.askRequestsTotal++;
     const started = Date.now();
-    let fullText = '';
 
     try {
-      if (provider === 'gemini' && ai) {
-        const interactionInput = formattedPassages
-          ? `Question: ${question}\n\nRetrieved passages:\n${formattedPassages}`
-          : `Question: ${question}\n\n(No matching passages found in student notes.)`;
-
-        const stream = await ai.interactions.create({
-          model: 'gemini-3.5-flash-lite',
-          system_instruction: SYSTEM_PROMPT,
-          input: interactionInput,
-          stream: true,
-          store: false,
-          generation_config: {
-            thinking_level: 'minimal',
-          },
-        });
-        for await (const event of stream) {
-          if (clientClosed) break;
-          if (event.event_type === 'step.delta' && event.delta.type === 'text' && event.delta.text) {
-            fullText += event.delta.text;
-            sendEvent('delta', { text: event.delta.text });
-          }
-        }
-      } else if (provider === 'groq') {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 20_000);
-        try {
-          const upstream = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-            method: 'POST',
-            signal: controller.signal,
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${GROQ_API_KEY}`,
-            },
-            body: JSON.stringify({
-              model: GROQ_MODEL,
-              temperature: 0.2,
-              stream: true,
-              messages: [
-                { role: 'system', content: SYSTEM_PROMPT },
-                {
-                  role: 'user',
-                  content: `Question: ${question}\n\nRetrieved passages:\n${formattedPassages}`,
-                },
-              ],
-            }),
-          });
-          if (!upstream.ok || !upstream.body) {
-            throw new Error(`Groq stream returned HTTP ${upstream.status}`);
-          }
-          const reader = upstream.body.getReader();
-          const decoder = new TextDecoder();
-          let buffer = '';
-          while (!clientClosed) {
-            const { value, done } = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-            const lines = buffer.split('\n');
-            buffer = lines.pop() ?? '';
-            for (const line of lines) {
-              const trimmed = line.trim();
-              if (!trimmed.startsWith('data:')) continue;
-              const payload = trimmed.slice(5).trim();
-              if (payload === '[DONE]') break;
-              try {
-                const parsed = JSON.parse(payload) as {
-                  choices?: Array<{ delta?: { content?: string } }>;
-                };
-                const token = parsed.choices?.[0]?.delta?.content ?? '';
-                if (token) {
-                  fullText += token;
-                  sendEvent('delta', { text: token });
-                }
-              } catch {
-                // ignore partial keep-alive chunk
-              }
-            }
-          }
-        } finally {
-          clearTimeout(timeout);
-        }
-      } else {
-        // Local Ollama streaming disabled only when unavailable; reuse askOllama response cleanly
-        fullText = await askOllama(question, formattedPassages);
-        sendEvent('delta', { text: fullText });
-      }
+      const fullText = await askOllama(question, formattedPassages);
+      sendEvent('delta', { text: fullText });
 
       if (!clientClosed) {
         const latencyMs = Date.now() - started;
@@ -544,7 +332,7 @@ async function createApp() {
         const finalAnswer = fullText.trim();
         if (!finalAnswer) {
           metrics.askErrorsTotal++;
-          sendEvent('error', { message: 'Provider returned an empty response.' });
+          sendEvent('error', { message: 'Local Ollama returned an empty response.' });
         } else {
           const citedIndices = extractCited(finalAnswer, passages.length);
           sendEvent('done', {
@@ -559,361 +347,14 @@ async function createApp() {
     } catch (err: unknown) {
       metrics.askErrorsTotal++;
       const message = err instanceof Error ? err.message : 'Streaming failed';
-      logJson('warn', { event: 'upstream_stream_error', provider, error: message });
+      logJson('warn', { event: 'ollama_stream_error', provider, error: message });
       if (!clientClosed) {
-        const label =
-          provider === 'gemini' ? 'Google Gemini' : provider === 'groq' ? 'Groq' : 'Local Ollama';
         sendEvent('error', {
-          message: `${label} stream interrupted. You can retry or switch to No model (Extractive).`,
+          message: 'Local Ollama stream interrupted. Make sure Ollama is running, or switch to No model (Extractive).',
         });
       }
     } finally {
       if (!res.writableEnded) res.end();
-    }
-  });
-
-  app.post('/api/notes/enhance', async (req: Request, res: Response) => {
-    const validated = validateEnhancePayload(req.body);
-    if (!validated.ok) {
-      res.status(400).json({ error: validated.error });
-      return;
-    }
-
-    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
-    const decision = limiter.check(clientIp);
-    res.setHeader('RateLimit-Limit', String(RATE_LIMIT_PER_MINUTE));
-    res.setHeader('RateLimit-Remaining', String(decision.remaining));
-    res.setHeader('RateLimit-Reset', String(Math.ceil((decision.resetAtMs - Date.now()) / 1000)));
-    if (!decision.allowed) {
-      metrics.rateLimitedTotal++;
-      res.status(429).json({
-        error: `Rate limit exceeded (${RATE_LIMIT_PER_MINUTE} requests per minute). Please wait a moment before enhancing again.`,
-      });
-      return;
-    }
-
-    if (!ai) {
-      res.status(503).json({
-        error: 'AI note enhancement requires Google Gemini on the server.',
-      });
-      return;
-    }
-
-    const { title, content, mode, instruction } = validated;
-    const modeDirective =
-      mode === 'polish'
-        ? 'Fix grammar, spelling, and awkward phrasing; organize into clear sections with descriptive headings and concise paragraphs while preserving every technical fact.'
-        : mode === 'exam-notes'
-          ? 'Reorganize into high-yield exam revision notes with clear section headings, bolded key terms, key formulas/mechanisms, and concise bullet takeaways for quick recall.'
-          : mode === 'simplify'
-            ? 'Rewrite dense or overly technical passages in plain, intuitive language suitable for fast study review, keeping all accurate facts and examples clear.'
-            : `Follow the user editing instruction closely while keeping the notes accurate and cleanly structured: "${instruction}".`;
-
-    const extraNotes =
-      mode !== 'custom' && instruction
-        ? `\nAdditional user guidance: ${instruction}`
-        : '';
-
-    const enhanceSystemPrompt =
-      'You are StudySage PDF Editor, an expert academic editor. Enhance and restructure the provided study document without inventing unsupported facts. Return clean JSON matching the requested schema. Inside editedText, format with clean Markdown headings (#, ##) and bullet points (- ) ready for reading, editing, and PDF export.';
-
-    const userInput = `Original document title: ${title}\nEnhancement goal: ${modeDirective}${extraNotes}\n\nDocument content:\n${content}`;
-
-    try {
-      const enhanced = await withRetry(async () => {
-        const interaction = await ai.interactions.create({
-          model: 'gemini-helium',
-          system_instruction: enhanceSystemPrompt,
-          input: userInput,
-          store: false,
-          generation_config: {
-            thinking_level: 'low',
-          },
-          response_format: {
-            type: 'text',
-            mime_type: 'application/json',
-            schema: {
-              type: 'object',
-              properties: {
-                enhancedTitle: {
-                  type: 'string',
-                  description: 'Clear, refined title for the enhanced PDF document.',
-                },
-                summary: {
-                  type: 'string',
-                  description: '2-3 sentence overview of the document and improvements made.',
-                },
-                editedText: {
-                  type: 'string',
-                  description:
-                    'Complete enhanced document text using # / ## headings and - bullet points.',
-                },
-              },
-              required: ['enhancedTitle', 'summary', 'editedText'],
-            },
-          },
-        });
-        const rawText = (interaction.output_text ?? '').trim();
-        if (!rawText) throw new Error('Gemini returned an empty response');
-        const stripped = rawText
-          .replace(/^```json\s*/i, '')
-          .replace(/^```\s*/i, '')
-          .replace(/```$/i, '')
-          .trim();
-        let parsed: {
-          enhancedTitle?: string;
-          summary?: string;
-          editedText?: string;
-        };
-        try {
-          parsed = JSON.parse(stripped) as typeof parsed;
-        } catch {
-          const startIdx = stripped.indexOf('{');
-          const endIdx = stripped.lastIndexOf('}');
-          if (startIdx === -1 || endIdx <= startIdx) {
-            throw new Error('Gemini returned malformed JSON');
-          }
-          parsed = JSON.parse(stripped.slice(startIdx, endIdx + 1)) as typeof parsed;
-        }
-        if (!parsed.editedText || !parsed.editedText.trim()) {
-          throw new Error('Enhanced output was missing editedText');
-        }
-        return {
-          enhancedTitle: (parsed.enhancedTitle ?? title).trim() || title,
-          summary: (parsed.summary ?? '').trim(),
-          editedText: parsed.editedText.trim(),
-        };
-      }, 2, 300);
-
-      res.json(enhanced);
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'AI enhancement failed';
-      logJson('warn', { event: 'notes_enhance_error', error: message });
-      res.status(502).json({
-        error: 'Could not enhance that document with AI right now. Please try again in a moment.',
-      });
-    }
-  });
-
-  app.post('/api/notes/mindmap', async (req: Request, res: Response) => {
-    const validated = validateMindMapPayload(req.body);
-    if (!validated.ok) {
-      res.status(400).json({ error: validated.error });
-      return;
-    }
-
-    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
-    const decision = limiter.check(clientIp);
-    res.setHeader('RateLimit-Limit', String(RATE_LIMIT_PER_MINUTE));
-    res.setHeader('RateLimit-Remaining', String(decision.remaining));
-    res.setHeader('RateLimit-Reset', String(Math.ceil((decision.resetAtMs - Date.now()) / 1000)));
-    if (!decision.allowed) {
-      metrics.rateLimitedTotal++;
-      res.status(429).json({
-        error: `Rate limit exceeded (${RATE_LIMIT_PER_MINUTE} requests per minute). Please wait a moment before generating another mind map.`,
-      });
-      return;
-    }
-
-    if (!ai) {
-      res.status(503).json({
-        error: 'AI mind map generation requires Google Gemini on the server.',
-      });
-      return;
-    }
-
-    const { title, content, style, focus } = validated;
-    const styleDirective =
-      style === 'exam-prep'
-        ? 'Focus on high-yield exam concepts, distinctions, definitions, formulas, and common pitfalls worth memorizing.'
-        : style === 'process'
-          ? 'Organize concepts around cause-and-effect relationships, step-by-step mechanisms, inputs/outputs, and how parts interact.'
-          : 'Organize the material into clear conceptual pillars from foundational ideas to supporting details so a student grasps the big picture effortlessly.';
-
-    const focusClause = focus ? `\nStudent focus request: ${focus}` : '';
-    const mindMapSystemPrompt =
-      'You are StudySage Concept Architect. Transform the study notes into a clear, hierarchical concept mind map grounded strictly in the provided document. Keep branch labels (2 to 5 words) and leaf labels (2 to 5 words) punchy so they read cleanly inside a diagram, and put rich plain-English explanations inside summary and detail fields. Return 4 to 6 main branches, each with 2 to 4 child concepts.';
-
-    const userInput = `Document title: ${title}\nMind map style: ${styleDirective}${focusClause}\n\nDocument content:\n${content}`;
-
-    try {
-      const mindMap = await withRetry(async () => {
-        const interaction = await ai.interactions.create({
-          model: 'gemini-helium',
-          system_instruction: mindMapSystemPrompt,
-          input: userInput,
-          store: false,
-          generation_config: {
-            thinking_level: 'low',
-          },
-          response_format: {
-            type: 'text',
-            mime_type: 'application/json',
-            schema: {
-              type: 'object',
-              properties: {
-                rootTitle: {
-                  type: 'string',
-                  description: 'Short 2 to 6 word central topic title at the center of the mind map.',
-                },
-                coreThesis: {
-                  type: 'string',
-                  description: '1 to 2 plain-English sentences summarizing the core idea of the entire document.',
-                },
-                branches: {
-                  type: 'array',
-                  items: {
-                    type: 'object',
-                    properties: {
-                      label: {
-                        type: 'string',
-                        description: 'Concise 2 to 5 word main branch heading.',
-                      },
-                      summary: {
-                        type: 'string',
-                        description: '1 to 2 sentence explanation of how this branch relates to the main topic.',
-                      },
-                      children: {
-                        type: 'array',
-                        items: {
-                          type: 'object',
-                          properties: {
-                            label: {
-                              type: 'string',
-                              description: 'Concise 2 to 5 word sub-concept node label.',
-                            },
-                            detail: {
-                              type: 'string',
-                              description: 'Clear 1 to 2 sentence explanation or example grounded in the notes.',
-                            },
-                          },
-                          required: ['label', 'detail'],
-                        },
-                      },
-                    },
-                    required: ['label', 'summary', 'children'],
-                  },
-                },
-              },
-              required: ['rootTitle', 'coreThesis', 'branches'],
-            },
-          },
-        });
-
-        const rawText = (interaction.output_text ?? '').trim();
-        if (!rawText) throw new Error('Gemini returned an empty mind map response');
-        const stripped = rawText
-          .replace(/^```json\s*/i, '')
-          .replace(/^```\s*/i, '')
-          .replace(/```$/i, '')
-          .trim();
-
-        let parsed: unknown;
-        try {
-          parsed = JSON.parse(stripped);
-        } catch {
-          const startIdx = stripped.indexOf('{');
-          const endIdx = stripped.lastIndexOf('}');
-          if (startIdx === -1 || endIdx <= startIdx) {
-            throw new Error('Gemini returned malformed mind map JSON');
-          }
-          parsed = JSON.parse(stripped.slice(startIdx, endIdx + 1));
-        }
-
-        return normalizeMindMapData(parsed, title);
-      }, 2, 300);
-
-      res.json({ mindMap });
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Mind map generation failed';
-      logJson('warn', { event: 'notes_mindmap_error', error: message });
-      res.status(502).json({
-        error: 'Could not generate a mind map with AI right now. Please try again in a moment.',
-      });
-    }
-  });
-
-  app.post('/api/ocr-pdf', async (req: Request, res: Response) => {
-    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
-    const decision = limiter.check(clientIp);
-    if (!decision.allowed) {
-      metrics.rateLimitedTotal++;
-      res.status(429).json({
-        error: `Rate limit exceeded (${RATE_LIMIT_PER_MINUTE} requests per minute). Wait a moment and try again.`,
-      });
-      return;
-    }
-
-    const { pdfBase64, filename, totalPages } = (req.body || {}) as {
-      pdfBase64?: unknown;
-      filename?: unknown;
-      totalPages?: unknown;
-    };
-
-    if (typeof pdfBase64 !== 'string' || !pdfBase64.trim()) {
-      res.status(400).json({ error: 'pdfBase64 is required.' });
-      return;
-    }
-
-    const safeFilename = typeof filename === 'string' ? filename.slice(0, 160) : 'document.pdf';
-    const numPages = typeof totalPages === 'number' && totalPages > 0 ? totalPages : 1;
-
-    if (!ai) {
-      // Gemini not configured: return graceful fallback pages so document is still accepted
-      const fallbackPages = Array.from({ length: Math.min(numPages, 100) }, (_, i) => ({
-        pageNumber: i + 1,
-        text: `[Page ${i + 1} · Scanned content from "${safeFilename}"]\n(Visual scan. Connect Google Gemini in server to enable automatic OCR transcription.)`,
-      }));
-      res.json({
-        ok: true,
-        pages: fallbackPages,
-        ocrUsed: false,
-      });
-      return;
-    }
-
-    try {
-      const interaction = await withRetry(async () => {
-        return await ai.interactions.create({
-          model: 'gemini-3.5-flash-lite',
-          system_instruction:
-            'You are StudySage OCR Engine. Transcribe all readable text, headings, diagrams, tables, and notes from the scanned PDF document accurately. Format each page clearly with a header "--- Page X ---" (where X is the 1-based page number) followed by that page\'s text. Do not omit pages.',
-          input: [
-            {
-              type: 'document',
-              mime_type: 'application/pdf',
-              data: pdfBase64,
-            },
-            {
-              type: 'text',
-              text: 'Transcribe all pages of this document.',
-            },
-          ],
-          store: false,
-        });
-      }, 2, 400);
-
-      const ocrText = (interaction.output_text ?? '').trim();
-      const pages = parseOcrPages(ocrText, numPages, safeFilename);
-
-      res.json({
-        ok: true,
-        pages,
-        ocrUsed: true,
-      });
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'OCR failed';
-      logJson('warn', { event: 'pdf_ocr_failed', error: message, filename: safeFilename });
-      // Return graceful fallback pages so upload never breaks
-      const fallbackPages = Array.from({ length: Math.min(numPages, 100) }, (_, i) => ({
-        pageNumber: i + 1,
-        text: `[Page ${i + 1} · Scanned content from "${safeFilename}"]\n(Visual content or diagram. You can ask StudySage general questions about this topic or enhance this note.)`,
-      }));
-      res.json({
-        ok: true,
-        pages: fallbackPages,
-        ocrUsed: false,
-      });
     }
   });
 
@@ -1035,7 +476,7 @@ async function createApp() {
     const target = rewriteOnlineSourceUrl(validated.url);
 
     try {
-      const fetched = await fetchSafeExternal(target.fetchUrl, 100 * 1024 * 1024);
+      const fetched = await fetchSafeExternal(target.fetchUrl, 10 * 1024 * 1024);
 
       if (fetched.status === 401 || fetched.status === 403) {
         if (target.sourceKind === 'google-docs') {

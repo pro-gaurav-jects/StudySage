@@ -5,6 +5,7 @@ import {
   Cloud,
   Copy,
   Download,
+  ExternalLink,
   FileDown,
   FilePlus2,
   Globe,
@@ -20,6 +21,8 @@ import {
   X,
 } from 'lucide-react';
 import { MindMapCanvas } from './MindMapCanvas';
+import { buildLocalEnhancedNotes, buildLocalMindMap } from '../lib/localStudyGenerators';
+import { safeLocalStorageSet } from '../lib/storage';
 import type { MindMapData } from '../lib/mindMap';
 import { downloadEnhancedPdf } from '../lib/pdfExport';
 import { extractPdfPages } from '../lib/pdfExtract';
@@ -62,6 +65,10 @@ interface NotesViewProps {
   onExportBackup: () => void;
   onImportBackup: (documents: StudyDocument[], minRelevance?: number) => void;
   onDeleteAllData: () => void;
+  onStorageWarning?: (message: string) => void;
+  onMindMapSaved?: (docId: string, map: MindMapData) => void;
+  remoteMindMaps?: Record<string, MindMapData>;
+  embedded?: boolean;
 }
 
 export function NotesView({
@@ -80,6 +87,10 @@ export function NotesView({
   onExportBackup,
   onImportBackup,
   onDeleteAllData,
+  onStorageWarning,
+  onMindMapSaved,
+  remoteMindMaps,
+  embedded = false,
 }: NotesViewProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const importInputRef = useRef<HTMLInputElement | null>(null);
@@ -109,6 +120,7 @@ export function NotesView({
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [enhanceError, setEnhanceError] = useState('');
   const [enhanceStatus, setEnhanceStatus] = useState('');
+  const [copiedNotePrompt, setCopiedNotePrompt] = useState(false);
 
   const [mindMapStyle, setMindMapStyle] = useState<MindMapStyle>('overview');
   const [mindMapFocus, setMindMapFocus] = useState('');
@@ -131,12 +143,16 @@ export function NotesView({
     documents.find((d) => d.id === inspectedDocId) ?? documents[0] ?? null;
 
   useEffect(() => {
-    try {
-      localStorage.setItem('studysage_mindmaps_v1', JSON.stringify(mindMapsByDoc));
-    } catch {
-      // ignore storage quota errors
+    const res = safeLocalStorageSet('studysage_mindmaps_v1', JSON.stringify(mindMapsByDoc));
+    if (!res.ok) {
+      onStorageWarning?.(res.reason);
     }
-  }, [mindMapsByDoc]);
+  }, [mindMapsByDoc, onStorageWarning]);
+
+  useEffect(() => {
+    if (!remoteMindMaps || Object.keys(remoteMindMaps).length === 0) return;
+    setMindMapsByDoc((prev) => ({ ...prev, ...remoteMindMaps }));
+  }, [remoteMindMaps]);
 
   useEffect(() => {
     if (!inspectedDoc) {
@@ -198,15 +214,11 @@ export function NotesView({
     }
   };
 
-  const handleEnhanceWithAi = async () => {
+  const handleEnhanceLocally = () => {
     if (!inspectedDoc) return;
     const bodyText = editedBody.trim();
     if (bodyText.length < 20) {
-      setEnhanceError('Add or keep at least 20 characters of text to enhance with AI.');
-      return;
-    }
-    if (enhanceMode === 'custom' && enhanceInstruction.trim().length < 4) {
-      setEnhanceError('Enter a clear editing instruction for custom AI edit mode.');
+      setEnhanceError('Add or keep at least 20 characters of text to format.');
       return;
     }
 
@@ -215,38 +227,42 @@ export function NotesView({
     setIsEnhancing(true);
 
     try {
-      const response = await fetch('/api/notes/enhance', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: editedTitle.trim() || inspectedDoc.title,
-          content: bodyText,
-          mode: enhanceMode,
-          instruction: enhanceInstruction.trim(),
-        }),
-      });
-      const payload = (await response.json().catch(() => ({}))) as {
-        error?: string;
-        enhancedTitle?: string;
-        summary?: string;
-        editedText?: string;
-      };
-      if (!response.ok || !payload.editedText) {
-        setEnhanceError(
-          payload.error ?? 'Could not enhance this document right now. Please retry.',
-        );
-        return;
-      }
-      if (payload.enhancedTitle) setEditedTitle(payload.enhancedTitle);
-      setEnhanceSummary(payload.summary ?? '');
-      setEditedBody(payload.editedText);
-      setEnhanceStatus(
-        'Enhanced with AI. Review or tweak anything below, then download your enhanced PDF.',
+      const local = buildLocalEnhancedNotes(
+        editedTitle.trim() || inspectedDoc.title,
+        bodyText,
+        enhanceMode,
       );
-    } catch {
-      setEnhanceError('Network error while contacting the AI editor. Please retry.');
+      setEditedTitle(local.enhancedTitle);
+      setEnhanceSummary(local.summary);
+      setEditedBody(local.editedText);
+      setEnhanceStatus(
+        'Formatted locally in your browser (zero server or API cost). Review below, then export your PDF.',
+      );
     } finally {
       setIsEnhancing(false);
+    }
+  };
+
+  const handleCopyNotesForExternalAi = async () => {
+    if (!inspectedDoc) return;
+    const noteTitle = editedTitle.trim() || inspectedDoc.title;
+    const bodyText = editedBody.trim() || inspectedDoc.pages.map((p) => p.text).join('\n\n').trim();
+    const goal =
+      enhanceMode === 'exam-notes'
+        ? 'Turn these into high-yield exam revision notes with key terms and concise bullet takeaways.'
+        : enhanceMode === 'simplify'
+          ? 'Rewrite these notes in clear, plain English for fast study review.'
+          : enhanceMode === 'custom' && enhanceInstruction.trim()
+            ? enhanceInstruction.trim()
+            : 'Polish grammar and organize these notes into clear headings and bullet points.';
+    const prompt = `${goal}\n\nTitle: ${noteTitle}\n\n${bodyText.slice(0, 16_000)}`;
+    try {
+      await navigator.clipboard.writeText(prompt);
+      setCopiedNotePrompt(true);
+      setEnhanceStatus('Copied prompt to clipboard. Open Gemini or ChatGPT in your own account to paste it.');
+      setTimeout(() => setCopiedNotePrompt(false), 2000);
+    } catch {
+      setEnhanceError('Clipboard access was blocked by your browser.');
     }
   };
 
@@ -292,7 +308,7 @@ export function NotesView({
     setEnhanceStatus(`Saved "${cleanTitle}" as a new indexed note.`);
   };
 
-  const handleGenerateMindMap = async () => {
+  const handleGenerateMindMap = () => {
     if (!inspectedDoc) return;
     const rawContent = inspectedDoc.pages.map((p) => p.text).join('\n\n').trim();
     if (rawContent.length < 20) {
@@ -304,32 +320,14 @@ export function NotesView({
     setIsGeneratingMindMap(true);
 
     try {
-      const response = await fetch('/api/notes/mindmap', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: inspectedDoc.title,
-          content: rawContent,
-          style: mindMapStyle,
-          focus: mindMapFocus.trim(),
-        }),
-      });
-      const payload = (await response.json().catch(() => ({}))) as {
-        error?: string;
-        mindMap?: MindMapData;
-      };
-      if (!response.ok || !payload.mindMap) {
-        setMindMapError(
-          payload.error ?? 'Could not generate a mind map right now. Please retry.',
-        );
-        return;
-      }
+      const localMap = buildLocalMindMap(inspectedDoc.title, rawContent, mindMapStyle);
       setMindMapsByDoc((prev) => ({
         ...prev,
-        [inspectedDoc.id]: payload.mindMap!,
+        [inspectedDoc.id]: localMap,
       }));
+      onMindMapSaved?.(inspectedDoc.id, localMap);
     } catch {
-      setMindMapError('Network error while generating the mind map. Please retry.');
+      setMindMapError('Could not build a local mind map for this note.');
     } finally {
       setIsGeneratingMindMap(false);
     }
@@ -380,7 +378,7 @@ export function NotesView({
         }
         setFormSuccess(
           result.wasOcrTranscribed
-            ? `Extracted and transcribed ${result.pages.length} pages using AI OCR from "${file.name}".`
+            ? `Extracted and transcribed ${result.pages.length} pages with free browser OCR (Tesseract) from "${file.name}".`
             : result.truncated
             ? `Extracted first ${result.pages.length} of ${result.totalPagesInFile} pages from "${file.name}".`
             : `Extracted and indexed ${result.pages.length} ${result.pages.length === 1 ? 'page' : 'pages'} from "${file.name}".`,
@@ -453,13 +451,19 @@ export function NotesView({
   };
 
   return (
-    <div className="mx-auto max-w-[1360px] space-y-8 px-4 py-8 sm:px-6 lg:px-8">
+    <div className={embedded ? 'space-y-6' : 'mx-auto max-w-[1360px] space-y-8 px-4 py-8 sm:px-6 lg:px-8'}>
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="font-display text-3xl font-semibold tracking-tight text-ink">
-            Notes &amp; passage index
-          </h1>
-          <p className="mt-1 max-w-2xl text-[15px] text-ink-secondary">
+          {embedded ? (
+            <h2 className="font-display text-xl font-semibold tracking-tight text-ink">
+              Upload &amp; manage notes
+            </h2>
+          ) : (
+            <h1 className="font-display text-3xl font-semibold tracking-tight text-ink">
+              Notes &amp; passage index
+            </h1>
+          )}
+          <p className="mt-1 max-w-2xl text-sm text-ink-secondary">
             Upload real text-based PDFs, Markdown, or plain text files right in the browser, or
             paste excerpts separated by <code className="rounded bg-surface-subtle px-1 py-0.5 font-mono text-xs">---</code> for page breaks.
           </p>
@@ -505,7 +509,13 @@ export function NotesView({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
+      <div
+        className={
+          embedded
+            ? 'grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]'
+            : 'grid grid-cols-1 items-start gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]'
+        }
+      >
         {/* Left: Upload + Online Sources + Paste form */}
         <section className="rounded-xl border border-line bg-surface p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -606,8 +616,8 @@ export function NotesView({
                 }`}
               >
                 {isExtractingPdf
-                  ? 'Extracting text and scanning PDF...'
-                  : 'Drag and drop a .pdf, .md, or .txt file here (up to 100 MB / 300 pages). Scanned documents and text PDFs supported.'}
+                  ? 'Extracting text and running browser OCR (stays on your device)...'
+                  : 'Drag and drop a .pdf, .md, or .txt file here (up to 25 MB / 150 pages). Scanned PDFs use free browser-based OCR (first 15 pages).'}
               </div>
 
               <form onSubmit={handlePasteSubmit} className="mt-5 space-y-4">
@@ -685,7 +695,11 @@ export function NotesView({
 
           {/* Data lifecycle / deletion */}
           <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-4 text-xs">
-            <span className="text-ink-muted">Local data lifecycle</span>
+            <span className="text-ink-muted">
+              {confirmClearAll
+                ? 'Delete all local data and your StudySage Google Drive app backup file? This cannot be undone.'
+                : 'Local & Google Drive data lifecycle'}
+            </span>
             {confirmClearAll ? (
               <div className="flex items-center gap-2">
                 <button
@@ -699,7 +713,7 @@ export function NotesView({
                       // ignore
                     }
                     setConfirmClearAll(false);
-                    setFormSuccess('Deleted all local notes, history, and feedback.');
+                    setFormSuccess('Deleted all local data and requested deletion of your Google Drive app backup.');
                   }}
                   className="rounded-md bg-red-700 px-2.5 py-1 font-medium text-white hover:bg-red-800"
                 >
@@ -849,8 +863,8 @@ export function NotesView({
                                   setInspectedDocId(doc.id);
                                   setInspectorTab('enhance');
                                 }}
-                                aria-label={`Enhance ${doc.title} with AI`}
-                                title="Enhance or edit PDF with AI"
+                                aria-label={`Format ${doc.title} locally`}
+                                title="Format & export PDF locally"
                                 className="rounded p-1.5 text-spruce hover:bg-spruce-soft"
                               >
                                 <Wand2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -942,7 +956,7 @@ export function NotesView({
                     }`}
                   >
                     <Wand2 className="h-3 w-3" aria-hidden="true" />
-                    <span>AI PDF Editor</span>
+                    <span>PDF Editor</span>
                   </button>
                 </div>
               </div>
@@ -952,10 +966,10 @@ export function NotesView({
                   <div className="rounded-lg border border-spruce-border bg-spruce-soft/45 p-3.5">
                     <div>
                       <h4 className="text-xs font-semibold text-ink">
-                        AI Concept Mind Map
+                        Local Concept Mind Map
                       </h4>
                       <p className="text-[11px] text-ink-secondary">
-                        Turn your notes into a visual concept tree to grasp core ideas, hierarchies, and relationships at a glance.
+                        Runs 100% in your browser with zero API cost. Turns your notes into a visual concept tree of core ideas and sub-concepts.
                       </p>
                     </div>
 
@@ -993,14 +1007,14 @@ export function NotesView({
                           setMindMapFocus(e.target.value);
                           if (mindMapError) setMindMapError('');
                         }}
-                        placeholder="Optional focus (e.g. compare mechanisms, key formulas, chapter 2)..."
+                        placeholder="Optional note label (stored locally)..."
                         aria-label="Optional mind map focus"
                         maxLength={300}
                         className="min-w-0 flex-1 rounded-lg border border-line bg-surface px-3 py-2 text-xs text-ink placeholder:text-ink-muted focus:border-spruce focus:outline-none focus:ring-2 focus:ring-spruce/20"
                       />
                       <button
                         type="button"
-                        onClick={() => void handleGenerateMindMap()}
+                        onClick={handleGenerateMindMap}
                         disabled={isGeneratingMindMap}
                         className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-spruce px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-spruce-hover disabled:opacity-60"
                       >
@@ -1021,11 +1035,6 @@ export function NotesView({
                         )}
                       </button>
                     </div>
-                    {inspectedDoc.pages.map((p) => p.text).join('\n\n').length > 48_000 && (
-                      <p className="mt-2 text-[11px] text-amber-800 dark:text-amber-300">
-                        Long document detected; AI maps concepts from the first 48,000 characters at once.
-                      </p>
-                    )}
                   </div>
 
                   {mindMapError && (
@@ -1060,11 +1069,10 @@ export function NotesView({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <h4 className="text-xs font-semibold text-ink">
-                          Enhance or edit PDF with AI
+                          Local note formatter &amp; PDF editor
                         </h4>
                         <p className="text-[11px] text-ink-secondary">
-                          Pick an enhancement style or type custom edit instructions, review the text,
-                          and download a formatted PDF.
+                          Formats notes 100% in your browser (zero API calls), or copy a prompt to rewrite in your own Gemini or ChatGPT account.
                         </p>
                       </div>
                     </div>
@@ -1075,7 +1083,7 @@ export function NotesView({
                           { id: 'polish', label: 'Polish & structure' },
                           { id: 'exam-notes', label: 'Exam study guide' },
                           { id: 'simplify', label: 'Simplify & clarify' },
-                          { id: 'custom', label: 'Custom AI edit' },
+                          { id: 'custom', label: 'Custom prompt' },
                         ] as const
                       ).map((opt) => (
                         <button
@@ -1104,33 +1112,49 @@ export function NotesView({
                           setEnhanceInstruction(e.target.value);
                           if (enhanceError) setEnhanceError('');
                         }}
-                        placeholder={
-                          enhanceMode === 'custom'
-                            ? 'Required: e.g. Add worked examples and highlight exam traps...'
-                            : 'Optional guidance (e.g. Emphasize key equations and definitions)...'
-                        }
-                        aria-label="AI editing instruction"
+                        placeholder="Optional instruction when copying prompt to Gemini / ChatGPT..."
+                        aria-label="Prompt instruction for personal AI account"
                         maxLength={600}
                         className="min-w-0 flex-1 rounded-lg border border-line bg-surface px-3 py-2 text-xs text-ink placeholder:text-ink-muted focus:border-spruce focus:outline-none focus:ring-2 focus:ring-spruce/20"
                       />
                       <button
                         type="button"
-                        onClick={() => void handleEnhanceWithAi()}
+                        onClick={handleEnhanceLocally}
                         disabled={isEnhancing}
                         className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-spruce px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-spruce-hover disabled:opacity-60"
                       >
-                        {isEnhancing ? (
-                          <>
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                            <span>Enhancing...</span>
-                          </>
-                        ) : (
-                          <>
-                            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>Enhance with AI</span>
-                          </>
-                        )}
+                        <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Format locally</span>
                       </button>
+                    </div>
+
+                    <div className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-spruce-border/60 pt-2.5">
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyNotesForExternalAi()}
+                        className="inline-flex items-center gap-1 rounded-md border border-spruce-border bg-surface px-2.5 py-1 text-[11px] font-medium text-spruce hover:bg-spruce hover:text-white"
+                      >
+                        {copiedNotePrompt ? <Check className="h-3 w-3" aria-hidden="true" /> : <Copy className="h-3 w-3" aria-hidden="true" />}
+                        <span>{copiedNotePrompt ? 'Prompt copied' : 'Copy prompt'}</span>
+                      </button>
+                      <a
+                        href="https://gemini.google.com/app"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2.5 py-1 text-[11px] font-medium text-ink-secondary hover:border-spruce-border hover:text-spruce"
+                      >
+                        <span>Open Gemini</span>
+                        <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                      </a>
+                      <a
+                        href="https://chatgpt.com/"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2.5 py-1 text-[11px] font-medium text-ink-secondary hover:border-spruce-border hover:text-spruce"
+                      >
+                        <span>Open ChatGPT</span>
+                        <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                      </a>
                     </div>
                   </div>
 
@@ -1189,11 +1213,6 @@ export function NotesView({
                         onChange={(e) => setEditedBody(e.target.value)}
                         className="w-full rounded-lg border border-line bg-surface p-3 font-mono text-xs leading-relaxed text-ink focus:border-spruce focus:outline-none focus:ring-2 focus:ring-spruce/20"
                       />
-                      {editedBody.length > 48_000 && (
-                        <p className="mt-1 text-[11px] text-amber-800 dark:text-amber-300">
-                          Document has {editedBody.length.toLocaleString()} characters; AI enhancement processes the first 48,000 characters at once.
-                        </p>
-                      )}
                     </div>
 
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1">

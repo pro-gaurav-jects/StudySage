@@ -17,6 +17,7 @@ import {
   type SrsCardState,
   type SrsRating,
 } from '../lib/srs';
+import { safeLocalStorageSet } from '../lib/storage';
 import { StudyStreakMap } from './StudyStreakMap';
 import type { QuizCard } from '../types';
 
@@ -31,6 +32,9 @@ interface PracticeViewProps {
   onRecordActivity: () => void;
   onGenerateQuiz: () => void;
   onGoToNotes: () => void;
+  onStorageWarning?: (message: string) => void;
+  memoryCardsPanel?: React.ReactNode;
+  memoryCardCount?: number;
 }
 
 type QuizMode = 'multiple-choice' | 'typed' | 'flashcards';
@@ -47,7 +51,11 @@ export function PracticeView({
   onRecordActivity,
   onGenerateQuiz,
   onGoToNotes,
+  onStorageWarning,
+  memoryCardsPanel,
+  memoryCardCount = 0,
 }: PracticeViewProps) {
+  const [section, setSection] = useState<'quiz' | 'cards'>('quiz');
   const [mode, setMode] = useState<QuizMode>('multiple-choice');
   const [deckFilter, setDeckFilter] = useState<DeckFilter>('all');
   const [activeDeck, setActiveDeck] = useState<QuizCard[] | null>(null);
@@ -169,10 +177,9 @@ export function PracticeView({
           bestAccuracy: Math.max(prev.bestAccuracy, accuracy),
           decksCompleted: prev.decksCompleted + 1,
         };
-        try {
-          window.localStorage.setItem('studysage.practiceStats.v1', JSON.stringify(next));
-        } catch {
-          // ignore
+        const res = safeLocalStorageSet('studysage.practiceStats.v1', JSON.stringify(next));
+        if (!res.ok) {
+          onStorageWarning?.(res.reason);
         }
         return next;
       });
@@ -190,10 +197,9 @@ export function PracticeView({
     const nextState = computeNextSrsState(srsMap[card.id], rating);
     const updated = { ...srsMap, [card.id]: nextState };
     setSrsMap(updated);
-    try {
-      window.localStorage.setItem('studysage.srs.v1', JSON.stringify(updated));
-    } catch {
-      // ignore
+    const res = safeLocalStorageSet('studysage.srs.v1', JSON.stringify(updated));
+    if (!res.ok) {
+      onStorageWarning?.(res.reason);
     }
     onRecordActivity();
     setAnsweredCount((c) => c + 1);
@@ -237,20 +243,65 @@ export function PracticeView({
     return () => window.removeEventListener('keydown', onKeyDown);
   });
 
-  if (enabledDocCount === 0 && customCards.length === 0) {
-    return (
-      <div className="mx-auto max-w-2xl px-4 py-16 text-center sm:px-6">
-        <h1 className="font-display text-3xl font-semibold text-ink">Practice questions</h1>
-        <p className="mt-2 text-[15px] text-ink-secondary">
-          Select at least one document in Notes or Ask to build fill-in-the-blank review cards.
-        </p>
+  const sectionSwitcher = memoryCardsPanel ? (
+    <div className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4">
+      <div
+        role="tablist"
+        aria-label="Practice section"
+        className="inline-flex items-center gap-1 rounded-lg bg-surface-subtle p-1"
+      >
         <button
           type="button"
-          onClick={onGoToNotes}
-          className="mt-6 rounded-lg bg-spruce px-5 py-2.5 text-sm font-medium text-white hover:bg-spruce-hover"
+          role="tab"
+          aria-selected={section === 'quiz'}
+          onClick={() => setSection('quiz')}
+          className={`whitespace-nowrap rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+            section === 'quiz' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted hover:text-ink'
+          }`}
         >
-          Manage notes
+          Quiz &amp; recall
         </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={section === 'cards'}
+          onClick={() => setSection('cards')}
+          className={`whitespace-nowrap rounded-md px-3.5 py-1.5 text-xs font-semibold tabular-nums transition-colors ${
+            section === 'cards' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted hover:text-ink'
+          }`}
+        >
+          Memory cards ({memoryCardCount})
+        </button>
+      </div>
+    </div>
+  ) : null;
+
+  if (section === 'cards' && memoryCardsPanel) {
+    return (
+      <div className="mx-auto max-w-4xl px-4 py-10 sm:px-6">
+        {sectionSwitcher}
+        {memoryCardsPanel}
+      </div>
+    );
+  }
+
+  if (enabledDocCount === 0 && customCards.length === 0) {
+    return (
+      <div className="mx-auto max-w-4xl px-4 py-10 sm:px-6">
+        {sectionSwitcher}
+        <div className="mx-auto max-w-2xl py-10 text-center">
+          <h1 className="font-display text-3xl font-semibold text-ink">Practice questions</h1>
+          <p className="mt-2 text-[15px] text-ink-secondary">
+            Upload or select at least one document in Ask to build fill-in-the-blank review cards.
+          </p>
+          <button
+            type="button"
+            onClick={onGoToNotes}
+            className="mt-6 rounded-lg bg-spruce px-5 py-2.5 text-sm font-medium text-white hover:bg-spruce-hover"
+          >
+            Upload notes in Ask
+          </button>
+        </div>
       </div>
     );
   }
@@ -263,29 +314,32 @@ export function PracticeView({
           ? 'No saved Q&A flashcards yet. Click "+ Card" on any answer in Ask to build your personal deck.'
           : 'Generate fill-in-the-blank cards directly from your active notes. One quiz deck counts as one question toward your daily limit.';
     return (
-      <div className="mx-auto max-w-2xl px-4 py-16 text-center sm:px-6">
-        <h1 className="font-display text-3xl font-semibold text-ink">Practice questions</h1>
-        <p className="mt-2 text-[15px] text-ink-secondary">{emptyReason}</p>
-        <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-          {deckFilter !== 'all' && (
+      <div className="mx-auto max-w-4xl px-4 py-10 sm:px-6">
+        {sectionSwitcher}
+        <div className="mx-auto max-w-2xl py-10 text-center">
+          <h1 className="font-display text-3xl font-semibold text-ink">Practice questions</h1>
+          <p className="mt-2 text-[15px] text-ink-secondary">{emptyReason}</p>
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+            {deckFilter !== 'all' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setDeckFilter('all');
+                  resetProgress(null);
+                }}
+                className="rounded-lg border border-line bg-surface px-4 py-2 text-sm font-medium text-ink hover:border-line-strong"
+              >
+                Show all cards ({allFlashcardsCount})
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => {
-                setDeckFilter('all');
-                resetProgress(null);
-              }}
-              className="rounded-lg border border-line bg-surface px-4 py-2 text-sm font-medium text-ink hover:border-line-strong"
+              onClick={handleRestart}
+              className="rounded-lg bg-spruce px-5 py-2.5 text-sm font-medium text-white hover:bg-spruce-hover"
             >
-              Show all cards ({allFlashcardsCount})
+              Generate practice deck
             </button>
-          )}
-          <button
-            type="button"
-            onClick={handleRestart}
-            className="rounded-lg bg-spruce px-5 py-2.5 text-sm font-medium text-white hover:bg-spruce-hover"
-          >
-            Generate practice deck
-          </button>
+          </div>
         </div>
       </div>
     );
@@ -298,7 +352,9 @@ export function PracticeView({
     const strokeOffset = circumference - (accuracy / 100) * circumference;
 
     return (
-      <div className="mx-auto max-w-xl px-4 py-14 sm:px-6">
+      <div className="mx-auto max-w-4xl px-4 py-10 sm:px-6">
+        {sectionSwitcher}
+        <div className="mx-auto max-w-xl py-6">
         <div className="animate-fade-up rounded-xl border border-line bg-surface p-8 text-center shadow-card">
           <p className="text-xs font-medium text-ink-muted">Deck complete</p>
           <div className="mx-auto mt-4 flex h-24 w-24 items-center justify-center">
@@ -363,12 +419,14 @@ export function PracticeView({
             </button>
           </div>
         </div>
+        </div>
       </div>
     );
   }
 
   return (
     <div className="mx-auto max-w-4xl px-4 py-10 sm:px-6">
+      {sectionSwitcher}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-3xl font-semibold tracking-tight text-ink">

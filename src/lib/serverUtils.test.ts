@@ -31,12 +31,12 @@ test('SlidingWindowRateLimiter allows up to max and blocks overflow', () => {
   assert.equal(limiter.check('ip-1', t0 + 10_500).allowed, true);
 });
 
-test('validateAskPayload rejects empty questions, oversized inputs, and invalid providers', () => {
-  assert.equal(validateAskPayload({ question: '', provider: 'gemini', passages: [] }).ok, false);
+test('validateAskPayload rejects empty questions, oversized inputs, and cloud providers', () => {
+  assert.equal(validateAskPayload({ question: '', provider: 'ollama', passages: [] }).ok, false);
   assert.equal(
     validateAskPayload({
       question: 'a'.repeat(601),
-      provider: 'gemini',
+      provider: 'ollama',
       passages: [{ text: 'hello' }],
     }).ok,
     false,
@@ -49,12 +49,22 @@ test('validateAskPayload rejects empty questions, oversized inputs, and invalid 
     }).ok,
     false,
   );
-  const ok = validateAskPayload({
-    question: 'Where?',
-    provider: 'groq',
-    passages: [{ citationIndex: 1, docTitle: 'Notes', pageNumber: 2, text: 'In stroma.' }],
-  });
-  assert.equal(ok.ok, true);
+  assert.equal(
+    validateAskPayload({
+      question: 'valid?',
+      provider: 'gemini',
+      passages: [{ text: 'hello' }],
+    }).ok,
+    false,
+  );
+  assert.equal(
+    validateAskPayload({
+      question: 'valid?',
+      provider: 'groq',
+      passages: [{ text: 'hello' }],
+    }).ok,
+    false,
+  );
   const ollamaOk = validateAskPayload({
     question: 'Where?',
     provider: 'ollama',
@@ -65,8 +75,7 @@ test('validateAskPayload rejects empty questions, oversized inputs, and invalid 
 
 test('local Ollama removes daily upload and question caps', () => {
   assert.equal(isUnlimitedForProvider('ollama'), true);
-  assert.equal(isUnlimitedForProvider('gemini'), false);
-  assert.equal(isUnlimitedForProvider('groq'), false);
+  assert.equal(isUnlimitedForProvider('extractive'), false);
 });
 
 test('extractCited returns sorted unique valid markers', () => {

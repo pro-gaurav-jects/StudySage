@@ -48,6 +48,74 @@ export class SlidingWindowRateLimiter {
   }
 }
 
+export interface DailyQuotaDecision {
+  allowed: boolean;
+  reason?: 'global' | 'ip';
+  globalRemaining: number;
+  ipRemaining: number;
+}
+
+/**
+ * Enforces both a global daily cap across ALL users combined and a per-IP daily cap.
+ * Resets automatically on UTC date rollover to keep cloud API usage strictly bounded.
+ */
+export class DailyQuotaGuard {
+  private dayKey = '';
+  private globalUsed = 0;
+  private readonly perIpUsed = new Map<string, number>();
+  private readonly maxGlobalPerDay: number;
+  private readonly maxPerIpPerDay: number;
+
+  constructor(maxGlobalPerDay: number, maxPerIpPerDay: number) {
+    this.maxGlobalPerDay = Math.max(0, maxGlobalPerDay);
+    this.maxPerIpPerDay = Math.max(0, maxPerIpPerDay);
+  }
+
+  private ensureDay(now: number): void {
+    const today = new Date(now).toISOString().slice(0, 10);
+    if (today !== this.dayKey) {
+      this.dayKey = today;
+      this.globalUsed = 0;
+      this.perIpUsed.clear();
+    }
+  }
+
+  check(ip: string, now: number = Date.now()): DailyQuotaDecision {
+    this.ensureDay(now);
+    const ipCount = this.perIpUsed.get(ip) ?? 0;
+
+    if (this.globalUsed >= this.maxGlobalPerDay) {
+      return {
+        allowed: false,
+        reason: 'global',
+        globalRemaining: 0,
+        ipRemaining: Math.max(0, this.maxPerIpPerDay - ipCount),
+      };
+    }
+
+    if (ipCount >= this.maxPerIpPerDay) {
+      return {
+        allowed: false,
+        reason: 'ip',
+        globalRemaining: Math.max(0, this.maxGlobalPerDay - this.globalUsed),
+        ipRemaining: 0,
+      };
+    }
+
+    this.globalUsed += 1;
+    this.perIpUsed.set(ip, ipCount + 1);
+    if (this.perIpUsed.size > 5000) {
+      this.perIpUsed.clear();
+    }
+
+    return {
+      allowed: true,
+      globalRemaining: Math.max(0, this.maxGlobalPerDay - this.globalUsed),
+      ipRemaining: Math.max(0, this.maxPerIpPerDay - (ipCount + 1)),
+    };
+  }
+}
+
 export interface ValidatedPassageInput {
   citationIndex: number;
   docTitle: string;
@@ -56,7 +124,7 @@ export interface ValidatedPassageInput {
 }
 
 export function validateAskPayload(raw: unknown):
-  | { ok: true; question: string; provider: 'gemini' | 'groq' | 'ollama'; passages: ValidatedPassageInput[] }
+  | { ok: true; question: string; provider: 'ollama'; passages: ValidatedPassageInput[] }
   | { ok: false; error: string } {
   if (!raw || typeof raw !== 'object') {
     return { ok: false, error: 'Request body must be a JSON object.' };
@@ -71,8 +139,8 @@ export function validateAskPayload(raw: unknown):
   }
 
   const provider = body.provider;
-  if (provider !== 'gemini' && provider !== 'groq' && provider !== 'ollama') {
-    return { ok: false, error: 'Unsupported server provider requested.' };
+  if (provider !== 'ollama') {
+    return { ok: false, error: 'Only local Ollama is supported by the server proxy. Cloud AI APIs are disabled.' };
   }
 
   if (body.passages !== undefined && !Array.isArray(body.passages)) {
@@ -170,7 +238,7 @@ export function validateEnhancePayload(raw: unknown):
       error: 'Provide at least 20 characters of document text to enhance.',
     };
   }
-  const content = rawContent.slice(0, 48_000);
+  const content = rawContent.slice(0, 20_000);
 
   const mode = body.mode;
   if (mode !== 'polish' && mode !== 'exam-notes' && mode !== 'simplify' && mode !== 'custom') {
@@ -214,7 +282,7 @@ export function validateMindMapPayload(raw: unknown):
       error: 'Provide at least 20 characters of document text to build a mind map.',
     };
   }
-  const content = rawContent.slice(0, 48_000);
+  const content = rawContent.slice(0, 20_000);
 
   const rawStyle = body.style ?? 'overview';
   if (rawStyle !== 'overview' && rawStyle !== 'exam-prep' && rawStyle !== 'process') {

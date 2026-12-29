@@ -16,6 +16,7 @@ import {
 import { formatRelativeDate } from '../lib/rag';
 import { clampScrollProgress } from '../lib/studentStory';
 import type { AppFeedback } from '../types';
+import type { LegalDocType } from './LegalDocumentView';
 
 const StudentStoryCanvas = lazy(() =>
   import('./StudentStoryCanvas').then((m) => ({ default: m.StudentStoryCanvas })),
@@ -36,6 +37,7 @@ interface HomePageProps {
     comment: string,
     email?: string,
   ) => void;
+  onOpenLegal?: (doc: LegalDocType) => void;
 }
 
 interface StoryChapter {
@@ -102,6 +104,7 @@ export function HomePage({
   onToggleTheme,
   feedbackList,
   onSubmitFeedback,
+  onOpenLegal,
 }: HomePageProps) {
   const storyTrackRef = useRef<HTMLDivElement | null>(null);
   const [scrollProgress, setScrollProgress] = useState(0);
@@ -425,6 +428,28 @@ export function HomePage({
                   )}
                 </div>
 
+                {idx === 0 && !isAuthenticated && onOpenLegal && (
+                  <p className="mt-3 text-[11px] leading-relaxed text-slate-400">
+                    By signing in, you agree to our{' '}
+                    <button
+                      type="button"
+                      onClick={() => onOpenLegal('terms')}
+                      className="text-slate-200 underline decoration-white/30 underline-offset-2 transition-colors hover:text-[#5EEAD4]"
+                    >
+                      Terms of Service
+                    </button>{' '}
+                    and{' '}
+                    <button
+                      type="button"
+                      onClick={() => onOpenLegal('privacy')}
+                      className="text-slate-200 underline decoration-white/30 underline-offset-2 transition-colors hover:text-[#5EEAD4]"
+                    >
+                      Privacy Policy
+                    </button>
+                    .
+                  </p>
+                )}
+
                 {idx === 0 && authError && (
                   <p
                     role="alert"
@@ -609,10 +634,39 @@ export function HomePage({
       <footer className="border-t border-white/10 bg-[#050811] py-6">
         <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-3 px-4 text-xs text-slate-400 sm:px-6 lg:px-8">
           <span>StudySage · Citation-grounded student workspace</span>
-          <span className="inline-flex items-center gap-1.5">
-            <FileDown className="h-3.5 w-3.5 text-[#5EEAD4]" aria-hidden="true" />
-            <span>Free &amp; open-source stack · MIT License</span>
-          </span>
+          <div className="flex flex-wrap items-center gap-4">
+            {onOpenLegal ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onOpenLegal('privacy')}
+                  className="transition-colors hover:text-[#5EEAD4]"
+                >
+                  Privacy Policy
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenLegal('terms')}
+                  className="transition-colors hover:text-[#5EEAD4]"
+                >
+                  Terms of Service
+                </button>
+              </>
+            ) : (
+              <>
+                <a href="/privacy" className="transition-colors hover:text-[#5EEAD4]">
+                  Privacy Policy
+                </a>
+                <a href="/terms" className="transition-colors hover:text-[#5EEAD4]">
+                  Terms of Service
+                </a>
+              </>
+            )}
+            <span className="inline-flex items-center gap-1.5">
+              <FileDown className="h-3.5 w-3.5 text-[#5EEAD4]" aria-hidden="true" />
+              <span>Free &amp; open-source stack · MIT License</span>
+            </span>
+          </div>
         </div>
       </footer>
     </div>
