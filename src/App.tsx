@@ -83,7 +83,7 @@ const DEFAULT_PROVIDERS: ProviderInfo[] = [
   {
     id: 'gemini',
     label: 'Google Gemini',
-    model: 'gemini-helium',
+    model: 'gemini-3.5-flash-lite',
     available: false,
     reason: 'Checking server configuration...',
     dataDestination: 'Google API servers',
@@ -560,24 +560,7 @@ export default function App() {
 
     try {
       const { matched } = retrievePassages(question, chunkIndex, 4, minRelevance);
-
-      if (matched.length === 0) {
-        const refusal = buildExtractiveAnswer(question, []);
-        const record: AnswerRecord = {
-          id: `ans-${Date.now()}`,
-          question,
-          answer: refusal.answer,
-          status: 'refused',
-          providerUsed: 'extractive',
-          citations: [],
-          citedIndices: [],
-          thresholdUsed: minRelevance,
-          createdAt: new Date().toISOString(),
-        };
-        setHistory((prev) => [record, ...prev]);
-        incrementQuestionUsage();
-        return;
-      }
+      const passagesToSend = matched;
 
       if (providerToUse === 'gemini' || providerToUse === 'groq' || providerToUse === 'ollama') {
         const controller = new AbortController();
@@ -591,8 +574,8 @@ export default function App() {
           body: JSON.stringify({
             question,
             provider: providerToUse,
-            passages: matched.map((p) => ({
-              citationIndex: p.citationIndex ?? 1,
+            passages: passagesToSend.map((p, idx) => ({
+              citationIndex: idx + 1,
               docTitle: p.docTitle,
               pageNumber: p.pageNumber,
               text: p.text,

@@ -75,16 +75,17 @@ export function validateAskPayload(raw: unknown):
     return { ok: false, error: 'Unsupported server provider requested.' };
   }
 
-  if (!Array.isArray(body.passages) || body.passages.length === 0) {
-    return { ok: false, error: 'At least one retrieved passage is required.' };
+  if (body.passages !== undefined && !Array.isArray(body.passages)) {
+    return { ok: false, error: 'Passages must be an array.' };
   }
-  if (body.passages.length > 8) {
+  const rawPassages = Array.isArray(body.passages) ? body.passages : [];
+  if (rawPassages.length > 8) {
     return { ok: false, error: 'Maximum of 8 passages allowed per request.' };
   }
 
   const passages: ValidatedPassageInput[] = [];
-  for (let i = 0; i < body.passages.length; i++) {
-    const item = body.passages[i] as Record<string, unknown>;
+  for (let i = 0; i < rawPassages.length; i++) {
+    const item = rawPassages[i] as Record<string, unknown>;
     if (!item || typeof item !== 'object') {
       return { ok: false, error: `Passage ${i + 1} is invalid.` };
     }

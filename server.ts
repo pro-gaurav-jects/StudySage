@@ -96,7 +96,7 @@ async function getProviderStatuses() {
     {
       id: 'gemini',
       label: 'Google Gemini',
-      model: 'gemini-helium',
+      model: 'gemini-3.5-flash-lite',
       available: Boolean(GEMINI_API_KEY && ai),
       reason: GEMINI_API_KEY ? undefined : 'GEMINI_API_KEY not configured',
       dataDestination: 'Google API servers',
@@ -124,7 +124,7 @@ async function getProviderStatuses() {
 }
 
 const SYSTEM_PROMPT =
-  'You are StudySage, a strict study assistant. Answer the user question using ONLY the provided numbered passages. Cite every factual claim inline with bracketed numbers like [1] or [2]. Write 2 to 4 clear, plain-language sentences. If the passages do not answer the question, state plainly that the notes do not contain the answer and include no citations.';
+  'You are StudySage, an expert academic study assistant. Answer the user question promptly and directly using your knowledge base and retrieved student notes. When relevant passages exist, cite them inline with bracketed numbers like [1] or [2]. If the answer is not in the student notes, provide a direct answer and briefly mention that the detail was not found in the notes. Keep answers direct and concise (2 to 3 sentences max) to ensure fast delivery.';
 
 async function askGroq(question: string, formattedPassages: string): Promise<string> {
   const controller = new AbortController();
@@ -336,12 +336,19 @@ async function createApp() {
           });
           return;
         }
+        const interactionInput = formattedPassages
+          ? `Question: ${question}\n\nRetrieved passages:\n${formattedPassages}`
+          : `Question: ${question}\n\n(No matching passages found in student notes.)`;
+
         answerText = await withRetry(async () => {
           const interaction = await ai.interactions.create({
-            model: 'gemini-helium',
+            model: 'gemini-3.5-flash-lite',
             system_instruction: SYSTEM_PROMPT,
-            input: `Question: ${question}\n\nRetrieved passages:\n${formattedPassages}`,
+            input: interactionInput,
             store: false,
+            generation_config: {
+              thinking_level: 'minimal',
+            },
           });
           const text = (interaction.output_text ?? '').trim();
           if (!text) throw new Error('Gemini returned an empty response');
@@ -423,11 +430,13 @@ async function createApp() {
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders?.();
 
     const sendEvent = (event: string, data: Record<string, unknown>) => {
       if (res.writableEnded) return;
       res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      (res as unknown as { flush?: () => void }).flush?.();
     };
 
     let clientClosed = false;
@@ -441,12 +450,19 @@ async function createApp() {
 
     try {
       if (provider === 'gemini' && ai) {
+        const interactionInput = formattedPassages
+          ? `Question: ${question}\n\nRetrieved passages:\n${formattedPassages}`
+          : `Question: ${question}\n\n(No matching passages found in student notes.)`;
+
         const stream = await ai.interactions.create({
-          model: 'gemini-helium',
+          model: 'gemini-3.5-flash-lite',
           system_instruction: SYSTEM_PROMPT,
-          input: `Question: ${question}\n\nRetrieved passages:\n${formattedPassages}`,
+          input: interactionInput,
           stream: true,
           store: false,
+          generation_config: {
+            thinking_level: 'minimal',
+          },
         });
         for await (const event of stream) {
           if (clientClosed) break;
@@ -608,6 +624,9 @@ async function createApp() {
           system_instruction: enhanceSystemPrompt,
           input: userInput,
           store: false,
+          generation_config: {
+            thinking_level: 'low',
+          },
           response_format: {
             type: 'text',
             mime_type: 'application/json',
@@ -722,6 +741,9 @@ async function createApp() {
           system_instruction: mindMapSystemPrompt,
           input: userInput,
           store: false,
+          generation_config: {
+            thinking_level: 'low',
+          },
           response_format: {
             type: 'text',
             mime_type: 'application/json',

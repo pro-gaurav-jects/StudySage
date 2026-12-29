@@ -27,9 +27,11 @@ import {
   Volume2,
   VolumeX,
   XCircle,
+  Mic,
 } from 'lucide-react';
 import { SUGGESTED_QUESTIONS } from '../data/sampleNotes';
 import { downloadQaHistoryPdf } from '../lib/pdfExport';
+import { VoiceChatModal } from './VoiceChatModal';
 import {
   DAILY_QUESTION_LIMIT,
   DAILY_UPLOAD_LIMIT,
@@ -203,6 +205,7 @@ export function AskView({
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [pdfSaved, setPdfSaved] = useState(false);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const [isVoiceChatOpen, setIsVoiceChatOpen] = useState(false);
   const [timerMode, setTimerMode] = useState<'focus' | 'break'>('focus');
   const [timerRunning, setTimerRunning] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(25 * 60);
@@ -650,15 +653,25 @@ export function AskView({
 
       {/* Main Q&A column */}
       <div className="min-w-0 space-y-6">
-        <div className="space-y-2">
-          <h1 className="font-display text-3xl font-semibold tracking-tight text-ink sm:text-[34px]">
-            Ask your notes, cite every answer
-          </h1>
-          <p className="max-w-2xl text-[15px] leading-relaxed text-ink-secondary">
-            Every answer is grounded in passages retrieved from your checked documents using hybrid
-            cosine and BM25 scoring. When nothing clears the threshold, StudySage refuses instead of
-            guessing.
-          </p>
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div className="space-y-2">
+            <h1 className="font-display text-3xl font-semibold tracking-tight text-ink sm:text-[34px]">
+              Ask your notes, cite every answer
+            </h1>
+            <p className="max-w-2xl text-[15px] leading-relaxed text-ink-secondary">
+              Every answer is grounded in passages retrieved from your checked documents using hybrid
+              cosine and BM25 scoring. When nothing clears the threshold, StudySage refuses instead of
+              guessing.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsVoiceChatOpen(true)}
+            className="inline-flex items-center gap-2 rounded-xl bg-spruce px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-spruce-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-spruce"
+          >
+            <Mic className="h-4 w-4" aria-hidden="true" />
+            <span>AI Voice Chat</span>
+          </button>
         </div>
 
         {/* Composer */}
@@ -904,7 +917,12 @@ export function AskView({
               {streamingState.question}
             </h2>
             <p className="mt-3 max-w-[72ch] text-[15px] leading-relaxed text-ink-secondary">
-              {streamingState.text || 'Generating cited answer from retrieved passages...'}
+              {streamingState.text || (
+                <span className="inline-flex items-center gap-2 text-ink-muted">
+                  <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-accent" />
+                  Generating answer...
+                </span>
+              )}
             </p>
           </article>
         )}
@@ -1225,6 +1243,17 @@ export function AskView({
           </div>
         )}
       </div>
+
+      <VoiceChatModal
+        isOpen={isVoiceChatOpen}
+        onClose={() => setIsVoiceChatOpen(false)}
+        documents={documents}
+        selectedProvider={selectedProvider}
+        onAsk={onAsk}
+        lastAnswer={history[0]?.answer}
+        isAsking={isAsking}
+      />
     </div>
   );
 }
+
