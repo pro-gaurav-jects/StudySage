@@ -17,6 +17,7 @@ import { formatRelativeDate } from '../lib/rag';
 import { clampScrollProgress } from '../lib/studentStory';
 import type { AppFeedback } from '../types';
 import type { LegalDocType } from './LegalDocumentView';
+import { StudySageLogo } from './StudySageLogo';
 
 const StudentStoryCanvas = lazy(() =>
   import('./StudentStoryCanvas').then((m) => ({ default: m.StudentStoryCanvas })),
@@ -217,28 +218,10 @@ export function HomePage({
           <div className="mx-auto flex h-16 max-w-[1360px] items-center justify-between gap-4 px-4 sm:gap-8 sm:px-6 lg:px-8">
             <a
               href="#top"
-              className="inline-flex shrink-0 items-center gap-2.5 whitespace-nowrap font-display text-xl font-semibold tracking-tight text-white"
+              aria-label="StudySage top"
+              className="inline-flex shrink-0 items-center whitespace-nowrap rounded-lg transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2DD4BF]"
             >
-              <svg
-                width="22"
-                height="22"
-                viewBox="0 0 24 24"
-                fill="none"
-                aria-hidden="true"
-                className="shrink-0 text-[#2DD4BF]"
-              >
-                <rect x="2" y="2" width="20" height="20" rx="5" fill="currentColor" />
-                <path
-                  d="M7.5 8.5h4.2c1.1 0 1.8.6 1.8 1.6v6.4c0-.6-.7-1.1-1.6-1.1H7.5V8.5Z"
-                  fill="#050811"
-                />
-                <path
-                  d="M16.5 8.5h-2.1c-.4 0-.7.2-.9.5v7.5c.2-.5.8-1.1 1.6-1.1h1.4V8.5Z"
-                  fill="#050811"
-                  fillOpacity="0.72"
-                />
-              </svg>
-              <span>StudySage</span>
+              <StudySageLogo variant="cosmic" size="md" />
             </a>
 
             <nav aria-label="Story chapters" className="hidden items-center gap-2 md:flex">
@@ -633,7 +616,10 @@ export function HomePage({
 
       <footer className="border-t border-white/10 bg-[#050811] py-6">
         <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-3 px-4 text-xs text-slate-400 sm:px-6 lg:px-8">
-          <span>StudySage · Citation-grounded student workspace</span>
+          <span className="inline-flex items-center gap-2">
+            <StudySageLogo variant="cosmic" size="sm" showWordmark={false} />
+            <span>StudySage · Citation-grounded student workspace</span>
+          </span>
           <div className="flex flex-wrap items-center gap-4">
             {onOpenLegal ? (
               <>

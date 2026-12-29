@@ -3,6 +3,7 @@ import { AlertTriangle, Cloud, CloudOff, Download, Loader2, X } from 'lucide-rea
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { HomePage } from './components/HomePage';
 import { LegalDocumentView, type LegalDocType } from './components/LegalDocumentView';
+import { StudySageLogo } from './components/StudySageLogo';
 import { TopBar, type NavTab } from './components/TopBar';
 
 const AskView = lazy(() =>
@@ -1104,8 +1105,8 @@ export default function App() {
   if (isCheckingAuth) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-canvas text-ink">
-        <div className="space-y-2 text-center">
-          <p className="font-display text-xl font-semibold text-ink">StudySage</p>
+        <div className="flex flex-col items-center space-y-3 text-center">
+          <StudySageLogo variant="app" size="lg" />
           <p className="text-xs text-ink-muted">Checking your session...</p>
         </div>
       </div>

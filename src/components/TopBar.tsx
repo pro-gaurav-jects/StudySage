@@ -1,5 +1,6 @@
 import { LogOut, Moon, Sun, Upload } from 'lucide-react';
 import type { AuthUser } from '../lib/auth';
+import { StudySageLogo } from './StudySageLogo';
 
 export type NavTab = 'home' | 'ask' | 'practice' | 'groups' | 'workspace';
 
@@ -39,28 +40,10 @@ export function TopBar({
         <button
           type="button"
           onClick={() => onSelectTab('home')}
-          className="inline-flex shrink-0 items-center gap-2.5 whitespace-nowrap font-display text-xl font-semibold tracking-tight text-ink transition-colors hover:text-spruce focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-spruce focus-visible:ring-offset-2"
+          aria-label="StudySage home"
+          className="inline-flex shrink-0 items-center whitespace-nowrap rounded-lg transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-spruce focus-visible:ring-offset-2"
         >
-          <svg
-            width="22"
-            height="22"
-            viewBox="0 0 24 24"
-            fill="none"
-            aria-hidden="true"
-            className="shrink-0 text-spruce"
-          >
-            <rect x="2" y="2" width="20" height="20" rx="5" fill="currentColor" />
-            <path
-              d="M7.5 8.5h4.2c1.1 0 1.8.6 1.8 1.6v6.4c0-.6-.7-1.1-1.6-1.1H7.5V8.5Z"
-              fill="#FFFFFF"
-            />
-            <path
-              d="M16.5 8.5h-2.1c-.4 0-.7.2-.9.5v7.5c.2-.5.8-1.1 1.6-1.1h1.4V8.5Z"
-              fill="#FFFFFF"
-              fillOpacity="0.72"
-            />
-          </svg>
-          <span>StudySage</span>
+          <StudySageLogo variant="app" size="md" />
         </button>
 
         <nav aria-label="Primary" className="hidden items-center gap-2 md:flex">
