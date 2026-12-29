@@ -15,6 +15,7 @@ import {
   Flame,
   Layers,
   Pause,
+  Pencil,
   Play,
   Quote,
   RotateCcw,
@@ -28,6 +29,7 @@ import {
   Upload,
   Volume2,
   VolumeX,
+  X,
   XCircle,
   Mic,
 } from 'lucide-react';
@@ -215,9 +217,21 @@ export function AskView({
   const [pdfSaved, setPdfSaved] = useState(false);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [isVoiceChatOpen, setIsVoiceChatOpen] = useState(false);
-  const [timerMode, setTimerMode] = useState<'focus' | 'break'>('focus');
+  const [timerMode, setTimerMode] = useState<'focus' | 'break' | 'custom'>('focus');
+  const [customSeconds, setCustomSeconds] = useState<number>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem('studysage.customTimerSeconds.v1'));
+      return Number.isFinite(saved) && saved > 0 ? Math.floor(saved) : 45 * 60;
+    } catch {
+      return 45 * 60;
+    }
+  });
   const [timerRunning, setTimerRunning] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(25 * 60);
+  const [isEditingTimer, setIsEditingTimer] = useState(false);
+  const [editMinutesInput, setEditMinutesInput] = useState('45');
+  const [editSecondsInput, setEditSecondsInput] = useState('00');
+  const [timerEditError, setTimerEditError] = useState('');
 
   useEffect(() => {
     if (!timerRunning) return;
@@ -302,15 +316,81 @@ export function AskView({
     window.speechSynthesis.speak(utterance);
   };
 
-  const switchTimerMode = (mode: 'focus' | 'break') => {
-    setTimerRunning(false);
-    setTimerMode(mode);
-    setSecondsLeft(mode === 'focus' ? 25 * 60 : 5 * 60);
+  const getModeDuration = (mode: 'focus' | 'break' | 'custom', customSecs = customSeconds) => {
+    if (mode === 'focus') return 25 * 60;
+    if (mode === 'break') return 5 * 60;
+    return Math.max(1, customSecs);
   };
 
-  const timerDisplay = `${String(Math.floor(secondsLeft / 60)).padStart(2, '0')}:${String(
-    secondsLeft % 60,
-  ).padStart(2, '0')}`;
+  const switchTimerMode = (mode: 'focus' | 'break' | 'custom') => {
+    setTimerRunning(false);
+    setIsEditingTimer(false);
+    setTimerEditError('');
+    setTimerMode(mode);
+    setSecondsLeft(getModeDuration(mode));
+  };
+
+  const openTimerEditor = () => {
+    setTimerRunning(false);
+    const baseSeconds = secondsLeft > 0 ? secondsLeft : getModeDuration(timerMode);
+    setEditMinutesInput(String(Math.floor(baseSeconds / 60)));
+    setEditSecondsInput(String(baseSeconds % 60).padStart(2, '0'));
+    setTimerEditError('');
+    setIsEditingTimer(true);
+  };
+
+  const applyCustomTimer = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const rawMins = editMinutesInput.trim() === '' ? 0 : Number(editMinutesInput);
+    const rawSecs = editSecondsInput.trim() === '' ? 0 : Number(editSecondsInput);
+    if (
+      !Number.isFinite(rawMins) ||
+      !Number.isFinite(rawSecs) ||
+      rawMins < 0 ||
+      rawSecs < 0
+    ) {
+      setTimerEditError('Enter valid non-negative numbers.');
+      return;
+    }
+    const totalSeconds = Math.floor(rawMins) * 60 + Math.floor(rawSecs);
+    if (totalSeconds <= 0) {
+      setTimerEditError('Set at least 1 second.');
+      return;
+    }
+    setCustomSeconds(totalSeconds);
+    try {
+      window.localStorage.setItem('studysage.customTimerSeconds.v1', String(totalSeconds));
+    } catch {
+      // Ignore storage access errors
+    }
+    setTimerMode('custom');
+    setSecondsLeft(totalSeconds);
+    setTimerRunning(false);
+    setTimerEditError('');
+    setIsEditingTimer(false);
+  };
+
+  const adjustEditMinutes = (deltaMins: number) => {
+    const currentMins = Math.max(0, Math.floor(Number(editMinutesInput) || 0));
+    const currentSecs = Math.max(0, Math.min(59, Math.floor(Number(editSecondsInput) || 0)));
+    const nextMins = Math.max(0, currentMins + deltaMins);
+    const finalMins = nextMins === 0 && currentSecs === 0 ? 1 : nextMins;
+    setEditMinutesInput(String(finalMins));
+    setTimerEditError('');
+  };
+
+  const formatCountdown = (totalSecs: number): string => {
+    const safe = Math.max(0, Math.floor(totalSecs));
+    const hrs = Math.floor(safe / 3600);
+    const mins = Math.floor((safe % 3600) / 60);
+    const secs = safe % 60;
+    if (hrs > 0) {
+      return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+    }
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  };
+
+  const timerDisplay = formatCountdown(secondsLeft);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -662,39 +742,175 @@ export function AskView({
               >
                 5m
               </button>
-            </div>
-          </div>
-
-          <div className="mt-3 flex items-center justify-between rounded-lg border border-line bg-surface px-3 py-2.5">
-            <span className="font-mono text-lg font-medium text-ink tabular-nums">
-              {secondsLeft === 0 ? 'Done' : timerDisplay}
-            </span>
-            <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={() => {
-                  if (secondsLeft === 0) switchTimerMode(timerMode);
-                  setTimerRunning((r) => !r);
+                  if (timerMode === 'custom') openTimerEditor();
+                  else switchTimerMode('custom');
                 }}
-                aria-label={timerRunning ? 'Pause focus timer' : 'Start focus timer'}
-                className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-spruce text-white transition-colors hover:bg-spruce-hover"
+                title="Use or edit custom timer duration"
+                className={`rounded px-1.5 py-0.5 font-medium ${
+                  timerMode === 'custom' ? 'bg-surface text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
+                }`}
               >
-                {timerRunning ? (
-                  <Pause className="h-3.5 w-3.5" aria-hidden="true" />
-                ) : (
-                  <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => switchTimerMode(timerMode)}
-                aria-label="Reset focus timer"
-                className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-line text-ink-muted transition-colors hover:text-ink"
-              >
-                <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                Custom
               </button>
             </div>
           </div>
+
+          {isEditingTimer ? (
+            <form
+              onSubmit={applyCustomTimer}
+              className="mt-3 space-y-2.5 rounded-lg border border-spruce/40 bg-surface p-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-ink-secondary">
+                  Set any duration
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsEditingTimer(false);
+                    setTimerEditError('');
+                  }}
+                  aria-label="Cancel editing timer"
+                  className="rounded p-0.5 text-ink-muted transition-colors hover:text-ink"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label htmlFor="focus-edit-mins" className="mb-1 block text-[10px] font-medium uppercase tracking-wide text-ink-muted">
+                    Minutes
+                  </label>
+                  <input
+                    id="focus-edit-mins"
+                    type="number"
+                    min={0}
+                    step={1}
+                    inputMode="numeric"
+                    value={editMinutesInput}
+                    onChange={(e) => {
+                      setEditMinutesInput(e.target.value);
+                      if (timerEditError) setTimerEditError('');
+                    }}
+                    className="w-full rounded-md border border-line bg-canvas px-2 py-1 font-mono text-sm text-ink focus:border-spruce focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="focus-edit-secs" className="mb-1 block text-[10px] font-medium uppercase tracking-wide text-ink-muted">
+                    Seconds
+                  </label>
+                  <input
+                    id="focus-edit-secs"
+                    type="number"
+                    min={0}
+                    max={59}
+                    step={1}
+                    inputMode="numeric"
+                    value={editSecondsInput}
+                    onChange={(e) => {
+                      setEditSecondsInput(e.target.value);
+                      if (timerEditError) setTimerEditError('');
+                    }}
+                    className="w-full rounded-md border border-line bg-canvas px-2 py-1 font-mono text-sm text-ink focus:border-spruce focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => adjustEditMinutes(-5)}
+                  className="rounded border border-line px-1.5 py-0.5 text-[11px] font-medium text-ink-secondary hover:border-spruce/50 hover:text-ink"
+                >
+                  -5m
+                </button>
+                <button
+                  type="button"
+                  onClick={() => adjustEditMinutes(5)}
+                  className="rounded border border-line px-1.5 py-0.5 text-[11px] font-medium text-ink-secondary hover:border-spruce/50 hover:text-ink"
+                >
+                  +5m
+                </button>
+                <button
+                  type="button"
+                  onClick={() => adjustEditMinutes(15)}
+                  className="rounded border border-line px-1.5 py-0.5 text-[11px] font-medium text-ink-secondary hover:border-spruce/50 hover:text-ink"
+                >
+                  +15m
+                </button>
+                <button
+                  type="button"
+                  onClick={() => adjustEditMinutes(30)}
+                  className="rounded border border-line px-1.5 py-0.5 text-[11px] font-medium text-ink-secondary hover:border-spruce/50 hover:text-ink"
+                >
+                  +30m
+                </button>
+              </div>
+
+              {timerEditError && (
+                <p role="alert" className="text-[11px] font-medium text-red-600 dark:text-red-400">
+                  {timerEditError}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-spruce px-2.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-spruce-hover"
+              >
+                <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                Set time
+              </button>
+            </form>
+          ) : (
+            <div className="mt-3 flex items-center justify-between gap-2 rounded-lg border border-line bg-surface px-3 py-2.5">
+              <button
+                type="button"
+                onClick={openTimerEditor}
+                title="Click to edit timer duration"
+                className="text-left font-mono text-lg font-medium text-ink tabular-nums transition-colors hover:text-spruce"
+              >
+                {secondsLeft === 0 ? 'Done' : timerDisplay}
+              </button>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={openTimerEditor}
+                  aria-label="Edit focus timer duration"
+                  title="Edit time"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-line text-ink-muted transition-colors hover:text-ink"
+                >
+                  <Pencil className="h-3 w-3" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (secondsLeft === 0) setSecondsLeft(getModeDuration(timerMode));
+                    setTimerRunning((r) => !r);
+                  }}
+                  aria-label={timerRunning ? 'Pause focus timer' : 'Start focus timer'}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-spruce text-white transition-colors hover:bg-spruce-hover"
+                >
+                  {timerRunning ? (
+                    <Pause className="h-3.5 w-3.5" aria-hidden="true" />
+                  ) : (
+                    <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => switchTimerMode(timerMode)}
+                  aria-label="Reset focus timer"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-line text-ink-muted transition-colors hover:text-ink"
+                >
+                  <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          )}
         </section>
 
         <MiniStreakDots

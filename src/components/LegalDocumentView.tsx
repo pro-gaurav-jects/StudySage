@@ -262,8 +262,8 @@ function PrivacyPolicyContent() {
           <li>
             <strong className="text-ink">Local browser workspace:</strong> Your uploaded notes and
             extracted PDF text, Q&amp;A history, answer ratings, flashcards, spaced-repetition
-            schedules, mind maps, feedback comments, UI preferences, and foreground study-hour
-            streaks are saved directly in your browser&rsquo;s{' '}
+            schedules, mind maps, UI preferences, and foreground study-hour streaks are saved
+            directly in your browser&rsquo;s{' '}
             <code className="rounded bg-surface-subtle px-1 py-0.5 font-mono text-xs text-ink">
               localStorage
             </code>
@@ -276,9 +276,8 @@ function PrivacyPolicyContent() {
             app.
           </li>
           <li>
-            <strong className="text-ink">In-app feedback:</strong> Comments you submit through the
-            feedback form are stored locally in your browser rather than sent to an external
-            marketing or ticketing platform.
+            <strong className="text-ink">In-app feedback:</strong> Feedback submissions are not
+            stored as a message history in your browser or sent to an external marketing platform.
           </li>
         </ul>
       </section>

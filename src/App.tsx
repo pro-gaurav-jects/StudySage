@@ -63,7 +63,6 @@ import { answerToFlashcard } from './lib/studyTools';
 import { computeCurrentStreakFromLog, normalizeActivityLog } from './lib/streakMap';
 import type {
   AnswerRecord,
-  AppFeedback,
   DailyUsage,
   DocumentPage,
   GroupSharePack,
@@ -79,7 +78,6 @@ import type {
 const STORAGE_KEYS = {
   docs: 'studysage.docs.v1',
   history: 'studysage.history.v1',
-  feedback: 'studysage.feedback.v1',
   usage: 'studysage.usage.v1',
   provider: 'studysage.provider.v1',
   threshold: 'studysage.threshold.v1',
@@ -161,9 +159,6 @@ export default function App() {
   const [history, setHistory] = useState<AnswerRecord[]>(() =>
     loadJsonArray<AnswerRecord>(STORAGE_KEYS.history, buildInitialHistory()),
   );
-  const [feedbackList, setFeedbackList] = useState<AppFeedback[]>(() =>
-    loadJsonArray<AppFeedback>(STORAGE_KEYS.feedback, []),
-  );
   const [usage, setUsage] = useState<DailyUsage>(() => {
     const saved = loadJson<DailyUsage>(STORAGE_KEYS.usage, {
       date: todayKey(),
@@ -234,7 +229,6 @@ export default function App() {
     history,
     memoryCards,
     customCards,
-    feedbackList,
     mindMaps,
     groups,
   });
@@ -249,7 +243,6 @@ export default function App() {
     history,
     memoryCards,
     customCards,
-    feedbackList,
     mindMaps,
     groups,
   };
@@ -317,7 +310,6 @@ export default function App() {
         setHistory(bundle.history);
         setMemoryCards(bundle.memoryCards);
         setCustomCards(bundle.customCards);
-        setFeedbackList(bundle.feedback);
         if (bundle.mindMaps && typeof bundle.mindMaps === 'object') {
           setMindMaps(bundle.mindMaps);
         }
@@ -343,7 +335,7 @@ export default function App() {
         history: snap.history,
         memoryCards: snap.memoryCards,
         customCards: snap.customCards,
-        feedback: snap.feedbackList,
+        feedback: [],
         mindMaps: snap.mindMaps,
         groups: snap.groups,
       }),
@@ -510,8 +502,12 @@ export default function App() {
   }, [history, persistLocal]);
 
   useEffect(() => {
-    persistLocal(STORAGE_KEYS.feedback, JSON.stringify(feedbackList));
-  }, [feedbackList, persistLocal]);
+    try {
+      window.localStorage.removeItem('studysage.feedback.v1');
+    } catch {
+      // Ignore storage access errors
+    }
+  }, []);
 
   useEffect(() => {
     persistLocal(STORAGE_KEYS.usage, JSON.stringify(usage));
@@ -542,7 +538,7 @@ export default function App() {
         history,
         memoryCards,
         customCards,
-        feedback: feedbackList,
+        feedback: [],
         mindMaps,
         groups,
       }),
@@ -557,7 +553,6 @@ export default function App() {
     history,
     memoryCards,
     customCards,
-    feedbackList,
     mindMaps,
     groups,
   ]);
@@ -686,7 +681,7 @@ export default function App() {
       exportedAt: new Date().toISOString(),
       documents,
       history,
-      feedback: feedbackList,
+      feedback: [],
       minRelevance,
     };
     const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
@@ -711,7 +706,6 @@ export default function App() {
   const handleDeleteAllData = () => {
     setDocuments([]);
     setHistory([]);
-    setFeedbackList([]);
     setQuizCards([]);
     setCustomCards([]);
     setMemoryCards([]);
@@ -1036,22 +1030,6 @@ export default function App() {
     }
   };
 
-  const handleSubmitFeedback = (
-    category: AppFeedback['category'],
-    comment: string,
-    email?: string,
-  ) => {
-    const cleanedEmail = email?.trim();
-    const entry: AppFeedback = {
-      id: `fb-${Date.now()}`,
-      category,
-      ...(cleanedEmail ? { email: cleanedEmail } : {}),
-      comment,
-      createdAt: new Date().toISOString(),
-    };
-    setFeedbackList((prev) => [entry, ...prev]);
-  };
-
   const handleGoogleSignIn = async () => {
     setAuthError(null);
     setIsSigningIn(true);
@@ -1123,8 +1101,6 @@ export default function App() {
           authError={authError}
           theme={theme}
           onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
-          feedbackList={feedbackList}
-          onSubmitFeedback={handleSubmitFeedback}
           onOpenLegal={(doc) => openLegal(doc, 'page')}
         />
         {legalDoc && (
@@ -1203,8 +1179,6 @@ export default function App() {
             onOpenNotes={handleOpenUploadInAsk}
             theme={theme}
             onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
-            feedbackList={feedbackList}
-            onSubmitFeedback={handleSubmitFeedback}
             onOpenLegal={(doc) => openLegal(doc, 'modal')}
           />
         )}

@@ -13,7 +13,6 @@ import {
   Moon,
   Sun,
 } from 'lucide-react';
-import { formatRelativeDate } from '../lib/rag';
 import { clampScrollProgress } from '../lib/studentStory';
 import type { AppFeedback } from '../types';
 import type { LegalDocType } from './LegalDocumentView';
@@ -32,8 +31,7 @@ interface HomePageProps {
   onOpenNotes?: () => void;
   theme?: 'light' | 'dark';
   onToggleTheme?: () => void;
-  feedbackList: AppFeedback[];
-  onSubmitFeedback: (
+  onSubmitFeedback?: (
     category: AppFeedback['category'],
     comment: string,
     email?: string,
@@ -103,7 +101,6 @@ export function HomePage({
   onOpenNotes,
   theme = 'light',
   onToggleTheme,
-  feedbackList,
   onSubmitFeedback,
   onOpenLegal,
 }: HomePageProps) {
@@ -127,7 +124,7 @@ export function HomePage({
       setFeedbackError('Write a brief comment before submitting.');
       return;
     }
-    onSubmitFeedback(category, trimmed, trimmedEmail || undefined);
+    onSubmitFeedback?.(category, trimmed, trimmedEmail || undefined);
     setReplyEmail('');
     setComment('');
     setFeedbackError('');
@@ -500,8 +497,8 @@ export function HomePage({
                 In-app feedback
               </h2>
               <p className="mt-2 text-sm leading-relaxed text-slate-300">
-                Stored locally in your browser rather than sent to a third-party form. Share what
-                helped during revision or what feels off.
+                Share what helped during revision or what feels off. Submitted messages are not
+                logged or displayed as a history.
               </p>
             </div>
 
@@ -574,7 +571,7 @@ export function HomePage({
                     className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-300"
                   >
                     <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    Feedback saved locally.
+                    Feedback received — thank you.
                   </p>
                 )}
 
@@ -583,32 +580,10 @@ export function HomePage({
                     type="submit"
                     className="thick-glass-btn-cosmic thick-glass-btn-cosmic-active rounded-2xl px-5 py-2.5 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2DD4BF]"
                   >
-                    Save feedback
+                    Send feedback
                   </button>
                 </div>
               </form>
-
-              {feedbackList.length > 0 && (
-                <ul className="mt-6 divide-y divide-white/10 border-t border-white/10">
-                  {feedbackList.map((entry) => (
-                    <li key={entry.id} className="py-3 text-xs">
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-slate-400">
-                        <span className="font-medium capitalize text-slate-200">
-                          {entry.category.replace('-', ' ')}
-                          {entry.email ? (
-                            <span className="font-normal normal-case text-slate-400">
-                              {' '}
-                              · Reply to {entry.email}
-                            </span>
-                          ) : null}
-                        </span>
-                        <span className="tabular-nums">{formatRelativeDate(entry.createdAt)}</span>
-                      </div>
-                      <p className="mt-1 text-sm text-slate-300">{entry.comment}</p>
-                    </li>
-                  ))}
-                </ul>
-              )}
             </div>
           </div>
         </div>
