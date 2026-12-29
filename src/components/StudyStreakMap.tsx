@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { ArrowUpRight, CalendarDays, Flame } from 'lucide-react';
 import {
   buildStreakGrid,
+  formatStudyHours,
   STREAK_RANGE_WEEKS,
   type IntensityLevel,
   type StreakDayCell,
@@ -70,6 +71,8 @@ export function StudyStreakMap({
       .find((c) => c.isToday) ??
     null;
 
+  const totalHoursFormatted = formatStudyHours(grid.totalSeconds);
+
   return (
     <section
       id="study-streak-map"
@@ -87,8 +90,9 @@ export function StudyStreakMap({
             <span>Study activity</span>
           </h2>
           <p className="mt-0.5 text-xs text-ink-secondary tabular-nums">
-            <strong className="font-mono text-ink">{grid.totalActions}</strong>{' '}
-            {grid.totalActions === 1 ? 'study action' : 'study actions'} in the {activeRangeDesc}
+            <strong className="font-mono text-ink">{totalHoursFormatted.value}</strong>{' '}
+            {totalHoursFormatted.unit === 'hr' ? 'hour' : 'hours'} spent on StudySage in the{' '}
+            {activeRangeDesc}
           </p>
         </div>
 
@@ -142,9 +146,10 @@ export function StudyStreakMap({
           </dd>
         </div>
         <div>
-          <dt className="text-ink-muted">Total actions</dt>
-          <dd className="mt-0.5 font-mono text-base font-semibold text-ink tabular-nums">
-            {grid.totalActions}
+          <dt className="text-ink-muted">Hours spent</dt>
+          <dd className="mt-0.5 inline-flex items-baseline gap-1 text-ink tabular-nums">
+            <span className="font-mono text-base font-semibold">{totalHoursFormatted.value}</span>
+            <span className="text-xs font-medium text-ink-muted">{totalHoursFormatted.unit}</span>
           </dd>
         </div>
       </dl>
@@ -208,9 +213,9 @@ export function StudyStreakMap({
                     }
                     const isActive = inspectedCell?.iso === cell.iso;
                     const tooltip = `${cell.label} — ${
-                      cell.count === 0
-                        ? 'No study activity'
-                        : `${cell.count} study ${cell.count === 1 ? 'action' : 'actions'}`
+                      cell.seconds <= 0
+                        ? 'No study time logged'
+                        : `${formatStudyHours(cell.seconds).text} spent`
                     }`;
                     return (
                       <button
@@ -248,9 +253,9 @@ export function StudyStreakMap({
             <>
               <span className="font-medium text-ink">{inspectedCell.label}</span>
               {' · '}
-              {inspectedCell.count === 0
-                ? 'No study activity'
-                : `${inspectedCell.count} ${inspectedCell.count === 1 ? 'action' : 'actions'}`}
+              {inspectedCell.seconds <= 0
+                ? 'No study time logged'
+                : `${formatStudyHours(inspectedCell.seconds).text} spent`}
               {inspectedCell.isToday ? ' (Today)' : ''}
             </>
           ) : (
@@ -283,6 +288,7 @@ interface MiniStreakDotsProps {
 /** Compact 5-week dotted streak strip for the Ask sidebar rail. */
 export function MiniStreakDots({ activityLog, todayIso, onExpand }: MiniStreakDotsProps) {
   const grid = useMemo(() => buildStreakGrid(activityLog, todayIso, 5), [activityLog, todayIso]);
+  const totalHoursFormatted = formatStudyHours(grid.totalSeconds);
 
   return (
     <section aria-labelledby="mini-streak-heading" className="border-t border-line pt-5">
@@ -320,7 +326,7 @@ export function MiniStreakDots({ activityLog, todayIso, onExpand }: MiniStreakDo
                 return (
                   <span
                     key={cell.iso}
-                    title={`${cell.label}: ${cell.count} actions`}
+                    title={`${cell.label}: ${formatStudyHours(cell.seconds).text} spent`}
                     className={`h-[8px] w-[8px] rounded-full ${DOT_LEVEL_CLASSES[cell.level]} ${
                       cell.isToday ? 'ring-1 ring-spruce ring-offset-1 ring-offset-surface' : ''
                     }`}
@@ -332,8 +338,8 @@ export function MiniStreakDots({ activityLog, todayIso, onExpand }: MiniStreakDo
         </span>
 
         <span className="block text-right text-[11px] leading-snug text-ink-muted tabular-nums">
-          <span className="block font-mono font-semibold text-ink">{grid.activeDays}d</span>
-          <span className="block">active</span>
+          <span className="block font-mono font-semibold text-ink">{totalHoursFormatted.value}h</span>
+          <span className="block">spent</span>
           <span className="mt-1 block font-mono text-[10px]">5 wks</span>
         </span>
       </button>

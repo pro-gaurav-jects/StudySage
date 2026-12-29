@@ -12,7 +12,8 @@ export const STREAK_RANGE_WEEKS: Record<StreakRange, number> = {
 export interface StreakDayCell {
   iso: string;
   label: string;
-  count: number;
+  seconds: number;
+  hours: number;
   level: IntensityLevel;
   isToday: boolean;
   isFuture: boolean;
@@ -27,7 +28,8 @@ export interface StreakMonthLabel {
 export interface StreakGridData {
   weeks: StreakDayCell[][];
   monthLabels: StreakMonthLabel[];
-  totalActions: number;
+  totalSeconds: number;
+  totalHours: number;
   activeDays: number;
   currentStreak: number;
   longestStreak: number;
@@ -36,12 +38,34 @@ export interface StreakGridData {
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-export function computeIntensityLevel(count: number): IntensityLevel {
-  if (!Number.isFinite(count) || count <= 0) return 0;
-  if (count === 1) return 1;
-  if (count <= 3) return 2;
-  if (count <= 6) return 3;
+/** Maps daily study duration (in seconds) into 5 intensity levels. */
+export function computeIntensityLevel(seconds: number): IntensityLevel {
+  if (!Number.isFinite(seconds) || seconds <= 0) return 0;
+  const hours = seconds / 3600;
+  if (hours < 0.5) return 1;
+  if (hours < 1.5) return 2;
+  if (hours < 3) return 3;
   return 4;
+}
+
+export function formatStudyHours(seconds: number): {
+  value: string;
+  unit: 'hr' | 'hrs';
+  text: string;
+} {
+  if (!Number.isFinite(seconds) || seconds <= 0) {
+    return { value: '0', unit: 'hrs', text: '0 hrs' };
+  }
+  const hours = seconds / 3600;
+  if (hours < 0.1) {
+    const rounded = Math.max(0.01, Number(hours.toFixed(2)));
+    const value = String(rounded);
+    return { value, unit: 'hrs', text: `${value} hrs` };
+  }
+  const rounded = Number(hours.toFixed(1));
+  const value = Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+  const unit: 'hr' | 'hrs' = rounded === 1 ? 'hr' : 'hrs';
+  return { value, unit, text: `${value} ${unit}` };
 }
 
 function parseUtcDay(iso: string): Date {
@@ -61,22 +85,32 @@ function formatReadableDate(date: Date): string {
 }
 
 export function normalizeActivityLog(
-  rawLog: Record<string, number> | null | undefined,
+  rawSecondsLog: Record<string, number> | null | undefined,
+  legacyActionLog: Record<string, number> | null | undefined = null,
   legacyDates: string[] = [],
 ): Record<string, number> {
   const log: Record<string, number> = {};
-  if (rawLog && typeof rawLog === 'object') {
-    for (const [key, value] of Object.entries(rawLog)) {
+  if (rawSecondsLog && typeof rawSecondsLog === 'object') {
+    for (const [key, value] of Object.entries(rawSecondsLog)) {
       const iso = key.slice(0, 10);
       if (/^\d{4}-\d{2}-\d{2}$/.test(iso) && Number.isFinite(value) && value > 0) {
         log[iso] = Math.floor(value);
       }
     }
   }
+  // Preserve historical streak continuity when upgrading from legacy action logs
+  if (legacyActionLog && typeof legacyActionLog === 'object') {
+    for (const [key, actions] of Object.entries(legacyActionLog)) {
+      const iso = key.slice(0, 10);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(iso) && Number.isFinite(actions) && actions > 0 && !log[iso]) {
+        log[iso] = Math.min(7200, Math.floor(actions) * 300);
+      }
+    }
+  }
   for (const date of legacyDates) {
     const iso = date.slice(0, 10);
     if (/^\d{4}-\d{2}-\d{2}$/.test(iso) && !log[iso]) {
-      log[iso] = 1;
+      log[iso] = 300;
     }
   }
   return log;
@@ -104,7 +138,7 @@ export function computeCurrentStreakFromLog(
 
 export function computeLongestStreakFromLog(activityLog: Record<string, number>): number {
   const activeDates = Object.entries(activityLog)
-    .filter(([, count]) => count > 0)
+    .filter(([, seconds]) => seconds > 0)
     .map(([iso]) => iso)
     .sort();
 
@@ -128,7 +162,7 @@ export function computeLongestStreakFromLog(activityLog: Record<string, number>)
 
 /**
  * Build a Sunday-aligned weeks × 7 days matrix modeled after GitHub's
- * contribution calendar, with month labels placed over the first week of each month.
+ * contribution calendar, tracking hours spent per day.
  */
 export function buildStreakGrid(
   activityLog: Record<string, number>,
@@ -139,7 +173,6 @@ export function buildStreakGrid(
   const today = parseUtcDay(todayIso);
   const todayKey = toIsoDay(today);
 
-  // Align grid end to the Saturday of the current week
   const endSaturday = new Date(today.getTime());
   endSaturday.setUTCDate(endSaturday.getUTCDate() + (6 - endSaturday.getUTCDay()));
 
@@ -150,7 +183,7 @@ export function buildStreakGrid(
   const monthLabels: StreakMonthLabel[] = [];
   let lastMonthSeen = -1;
   let lastLabelCol = -10;
-  let totalActions = 0;
+  let totalSeconds = 0;
   let activeDays = 0;
 
   for (let w = 0; w < safeWeeks; w++) {
@@ -161,10 +194,10 @@ export function buildStreakGrid(
       const iso = toIsoDay(cellDate);
       const isFuture = cellDate.getTime() > today.getTime();
       const isToday = iso === todayKey;
-      const count = isFuture ? 0 : Math.max(0, Math.floor(activityLog[iso] ?? 0));
+      const seconds = isFuture ? 0 : Math.max(0, Math.floor(activityLog[iso] ?? 0));
 
-      if (!isFuture && count > 0) {
-        totalActions += count;
+      if (!isFuture && seconds > 0) {
+        totalSeconds += seconds;
         activeDays += 1;
       }
 
@@ -180,8 +213,9 @@ export function buildStreakGrid(
       weekCells.push({
         iso,
         label: formatReadableDate(cellDate),
-        count,
-        level: computeIntensityLevel(count),
+        seconds,
+        hours: seconds / 3600,
+        level: computeIntensityLevel(seconds),
         isToday,
         isFuture,
         monthIndex: cellDate.getUTCMonth(),
@@ -193,7 +227,8 @@ export function buildStreakGrid(
   return {
     weeks,
     monthLabels,
-    totalActions,
+    totalSeconds,
+    totalHours: totalSeconds / 3600,
     activeDays,
     currentStreak: computeCurrentStreakFromLog(activityLog, todayKey),
     longestStreak: computeLongestStreakFromLog(activityLog),

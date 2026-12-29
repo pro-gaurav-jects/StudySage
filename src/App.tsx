@@ -67,6 +67,7 @@ const STORAGE_KEYS = {
   customCards: 'studysage.customCards.v1',
   activityDates: 'studysage.activityDates.v1',
   activityLog: 'studysage.activityLog.v1',
+  studySeconds: 'studysage.studySeconds.v1',
   memoryCards: 'studysage.memoryCards.v1',
 };
 
@@ -172,14 +173,12 @@ export default function App() {
     loadJsonArray<MemoryCard>(STORAGE_KEYS.memoryCards, SAMPLE_MEMORY_CARDS),
   );
   const [activityLog, setActivityLog] = useState<Record<string, number>>(() => {
-    const rawLog = loadJson<Record<string, number> | null>(STORAGE_KEYS.activityLog, null);
-    const legacy = loadJsonArray<string>(STORAGE_KEYS.activityDates, []);
-    const merged = normalizeActivityLog(rawLog, legacy);
-    if (Object.keys(merged).length === 0) {
-      merged[todayKey()] = 1;
-    }
-    return merged;
+    const rawSeconds = loadJson<Record<string, number> | null>(STORAGE_KEYS.studySeconds, null);
+    const legacyActions = loadJson<Record<string, number> | null>(STORAGE_KEYS.activityLog, null);
+    const legacyDates = loadJsonArray<string>(STORAGE_KEYS.activityDates, []);
+    return normalizeActivityLog(rawSeconds, legacyActions, legacyDates);
   });
+  const lastActiveTickRef = useRef<number | null>(null);
   const [isAsking, setIsAsking] = useState(false);
   const [streamingState, setStreamingState] = useState<{
     question: string;
@@ -231,15 +230,74 @@ export default function App() {
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(STORAGE_KEYS.activityLog, JSON.stringify(activityLog));
+      window.localStorage.setItem(STORAGE_KEYS.studySeconds, JSON.stringify(activityLog));
     } catch {
       // ignore
     }
   }, [activityLog]);
 
-  const recordStudyActivity = () => {
+  const flushStudySeconds = (minDeltaSeconds = 0) => {
+    if (typeof document === 'undefined' || document.visibilityState !== 'visible') return;
+    const now = Date.now();
+    const prevTick = lastActiveTickRef.current;
+    lastActiveTickRef.current = now;
+    const rawElapsed = prevTick !== null ? Math.floor((now - prevTick) / 1000) : 0;
+    const elapsed = Math.min(60, Math.max(minDeltaSeconds, rawElapsed));
+    if (elapsed <= 0) return;
     const today = todayKey();
-    setActivityLog((prev) => ({ ...prev, [today]: (prev[today] ?? 0) + 1 }));
+    setActivityLog((prev) => ({
+      ...prev,
+      [today]: (prev[today] ?? 0) + elapsed,
+    }));
+  };
+
+  useEffect(() => {
+    if (!authUser) {
+      lastActiveTickRef.current = null;
+      return;
+    }
+    lastActiveTickRef.current =
+      document.visibilityState === 'visible' ? Date.now() : null;
+
+    const timer = window.setInterval(() => {
+      flushStudySeconds(0);
+    }, 10_000);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        const now = Date.now();
+        const prevTick = lastActiveTickRef.current;
+        lastActiveTickRef.current = null;
+        if (prevTick !== null) {
+          const elapsed = Math.min(60, Math.max(0, Math.floor((now - prevTick) / 1000)));
+          if (elapsed > 0) {
+            const today = todayKey();
+            setActivityLog((prev) => ({
+              ...prev,
+              [today]: (prev[today] ?? 0) + elapsed,
+            }));
+          }
+        }
+      } else {
+        lastActiveTickRef.current = Date.now();
+      }
+    };
+
+    const handlePageHide = () => {
+      flushStudySeconds(0);
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', handlePageHide);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', handlePageHide);
+    };
+  }, [authUser]);
+
+  const recordStudyActivity = () => {
+    flushStudySeconds(1);
   };
 
   const todayIso = todayKey();
