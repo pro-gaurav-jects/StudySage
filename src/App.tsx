@@ -1,29 +1,16 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Cloud, CloudOff, Download, Loader2, X } from 'lucide-react';
+import { AskView } from './components/AskView';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { GroupsView } from './components/GroupsView';
 import { HomePage } from './components/HomePage';
 import { LegalDocumentView, type LegalDocType } from './components/LegalDocumentView';
+import { MemoryCardsView } from './components/MemoryCardsView';
+import { NotesView } from './components/NotesView';
+import { PracticeView } from './components/PracticeView';
 import { StudySageLogo } from './components/StudySageLogo';
 import { TopBar, type NavTab } from './components/TopBar';
-
-const AskView = lazy(() =>
-  import('./components/AskView').then((m) => ({ default: m.AskView })),
-);
-const MemoryCardsView = lazy(() =>
-  import('./components/MemoryCardsView').then((m) => ({ default: m.MemoryCardsView })),
-);
-const GroupsView = lazy(() =>
-  import('./components/GroupsView').then((m) => ({ default: m.GroupsView })),
-);
-const WorkspaceView = lazy(() =>
-  import('./components/WorkspaceView').then((m) => ({ default: m.WorkspaceView })),
-);
-const NotesView = lazy(() =>
-  import('./components/NotesView').then((m) => ({ default: m.NotesView })),
-);
-const PracticeView = lazy(() =>
-  import('./components/PracticeView').then((m) => ({ default: m.PracticeView })),
-);
+import { WorkspaceView } from './components/WorkspaceView';
 import {
   clearAccessToken,
   formatAuthError,
@@ -1165,13 +1152,6 @@ export default function App() {
           </div>
         )}
         <ErrorBoundary onResetSamples={handleResetSamples}>
-        <Suspense
-          fallback={
-            <div className="mx-auto max-w-[1360px] px-4 py-12 text-xs text-ink-muted sm:px-6 lg:px-8">
-              Loading view...
-            </div>
-          }
-        >
         {activeTab === 'home' && (
           <HomePage
             isAuthenticated
@@ -1295,7 +1275,6 @@ export default function App() {
             onAddDocument={handleAddDocument}
           />
         )}
-        </Suspense>
         </ErrorBoundary>
       </main>
 

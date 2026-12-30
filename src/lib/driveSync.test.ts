@@ -78,11 +78,12 @@ describe('driveSync', () => {
   });
 
   it('merges local non-sample notes with remote bundle without losing data', () => {
+    const today = new Date().toISOString().slice(0, 10);
     const remote = buildDriveBundle({
       theme: 'dark',
       selectedProvider: 'extractive',
       minRelevance: 0.2,
-      usage: { date: '2026-12-29', uploads: 1, questions: 3 },
+      usage: { date: today, uploads: 1, questions: 3 },
       activityLog: { '2026-12-28': 300, '2026-12-29': 60 },
       documents: [sampleDoc],
       history: [sampleAnswer],
@@ -110,7 +111,7 @@ describe('driveSync', () => {
       theme: 'light',
       selectedProvider: 'extractive',
       minRelevance: 0.16,
-      usage: { date: '2026-12-29', uploads: 2, questions: 1 },
+      usage: { date: today, uploads: 2, questions: 1 },
       activityLog: { '2026-12-29': 180 },
       documents: [
         { ...sampleDoc, id: 'doc-local-offline', title: 'Offline Notes', isSample: false },

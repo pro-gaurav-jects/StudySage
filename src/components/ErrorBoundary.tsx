@@ -33,10 +33,19 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
     this.setState({ hasError: false, message: '' });
   };
 
+  private handleReload = () => {
+    window.location.reload();
+  };
+
   render() {
     if (!this.state.hasError) {
       return this.props.children;
     }
+
+    const isHookOrChunkError =
+      /useState|Invalid hook call|Failed to fetch dynamically imported module|Importing a module script failed/i.test(
+        this.state.message,
+      );
 
     return (
       <div className="mx-auto max-w-xl px-4 py-20 text-center sm:px-6">
@@ -45,16 +54,29 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
           <h1 className="mt-3 font-display text-2xl font-semibold text-ink">
             Something went wrong displaying this view
           </h1>
-          <p className="mt-2 text-sm leading-relaxed text-ink-secondary">{this.state.message}</p>
+          <p className="mt-2 text-sm leading-relaxed text-ink-secondary">
+            {isHookOrChunkError
+              ? 'The app updated in the background. Reload the page to sync the latest modules.'
+              : this.state.message}
+          </p>
           <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
             <button
               type="button"
-              onClick={this.handleRetry}
+              onClick={isHookOrChunkError ? this.handleReload : this.handleRetry}
               className="inline-flex items-center gap-2 rounded-lg bg-spruce px-4 py-2 text-sm font-medium text-white hover:bg-spruce-hover"
             >
               <RotateCcw className="h-4 w-4" aria-hidden="true" />
-              <span>Try again</span>
+              <span>{isHookOrChunkError ? 'Reload page' : 'Try again'}</span>
             </button>
+            {!isHookOrChunkError && (
+              <button
+                type="button"
+                onClick={this.handleReload}
+                className="rounded-lg border border-line bg-surface px-4 py-2 text-sm font-medium text-ink-secondary hover:border-line-strong hover:text-ink"
+              >
+                Reload page
+              </button>
+            )}
             {this.props.onResetSamples && (
               <button
                 type="button"
