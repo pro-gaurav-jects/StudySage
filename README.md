@@ -1,5 +1,7 @@
 # StudySage
 
+[![License: MIT](https://img.shields.io/github/license/pro-gaurav-jects/StudySage)](LICENSE)
+
 A study assistant for your own notes: ask a question, get an answer built from the
 passages that match it, with the page each passage came from. The same passages
 become practice questions.
