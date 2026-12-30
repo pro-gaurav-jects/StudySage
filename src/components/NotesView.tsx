@@ -25,6 +25,7 @@ import { buildLocalEnhancedNotes, buildLocalMindMap } from '../lib/localStudyGen
 import { safeLocalStorageSet } from '../lib/storage';
 import type { MindMapData } from '../lib/mindMap';
 import { downloadEnhancedPdf } from '../lib/pdfExport';
+import { detectOfficeFormat, extractOfficePages } from '../lib/officeExtract';
 import { extractPdfPages } from '../lib/pdfExtract';
 import type { EnhanceMode, MindMapStyle } from '../lib/serverUtils';
 import {
@@ -42,7 +43,7 @@ import {
   formatCornellMarkdown,
 } from '../lib/studyTools';
 import { OnlineSourcesPanel } from './OnlineSourcesPanel';
-import type { DailyUsage, DocumentPage, StudyDocument } from '../types';
+import type { DailyUsage, DocumentFormat, DocumentPage, StudyDocument } from '../types';
 
 interface NotesViewProps {
   documents: StudyDocument[];
@@ -54,7 +55,7 @@ interface NotesViewProps {
   onAddDocument: (
     title: string,
     filename: string,
-    format: 'pdf' | 'md' | 'txt',
+    format: DocumentFormat,
     textOrPages: string | DocumentPage[],
   ) => string | null;
   onToggleDocument: (docId: string) => void;
@@ -392,8 +393,35 @@ export function NotesView({
       return;
     }
 
+    const officeFormat = detectOfficeFormat(file.name);
+    if (officeFormat) {
+      setIsExtractingPdf(true);
+      try {
+        const result = await extractOfficePages(file);
+        const docTitle = file.name.replace(/\.(docx?|pptx)$/i, '').replace(/[-_]+/g, ' ');
+        const err = onAddDocument(docTitle, file.name, result.format, result.pages);
+        if (err) {
+          setFormError(err);
+          return;
+        }
+        const unit = result.format === 'pptx' ? 'slide' : 'page';
+        const unitPlural = result.format === 'pptx' ? 'slides' : 'pages';
+        setFormSuccess(
+          result.truncated
+            ? `Extracted first ${result.pages.length} of ${result.totalPagesInFile} ${unitPlural} from "${file.name}".`
+            : `Extracted and indexed ${result.pages.length} ${result.pages.length === 1 ? unit : unitPlural} from "${file.name}".`,
+        );
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Could not read that Word or PowerPoint file.';
+        setFormError(msg);
+      } finally {
+        setIsExtractingPdf(false);
+      }
+      return;
+    }
+
     if (!lower.endsWith('.txt') && !lower.endsWith('.md')) {
-      setFormError('Supported upload formats are .pdf, .txt, and .md.');
+      setFormError('Supported upload formats are .pdf, .doc, .docx, .pptx, .txt, and .md.');
       return;
     }
 
@@ -404,7 +432,7 @@ export function NotesView({
     }
 
     const docTitle = file.name.replace(/\.(txt|md)$/i, '').replace(/[-_]+/g, ' ');
-    const format: 'md' | 'txt' = lower.endsWith('.md') ? 'md' : 'txt';
+    const format: DocumentFormat = lower.endsWith('.md') ? 'md' : 'txt';
     const err = onAddDocument(docTitle, file.name, format, raw);
     if (err) {
       setFormError(err);
@@ -464,8 +492,9 @@ export function NotesView({
             </h1>
           )}
           <p className="mt-1 max-w-2xl text-sm text-ink-secondary">
-            Upload real text-based PDFs, Markdown, or plain text files right in the browser, or
-            paste excerpts separated by <code className="rounded bg-surface-subtle px-1 py-0.5 font-mono text-xs">---</code> for page breaks.
+            Upload PDF, Word (.doc/.docx), PowerPoint (.pptx), Markdown, or plain text files right
+            in the browser, or paste excerpts separated by{' '}
+            <code className="rounded bg-surface-subtle px-1 py-0.5 font-mono text-xs">---</code> for page breaks.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -579,16 +608,16 @@ export function NotesView({
             <>
               <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs text-ink-muted">
-                  Text-based PDFs, Markdown, or plain text files
+                  PDF, Word (.doc/.docx), PowerPoint (.pptx), Markdown, or text files
                 </span>
                 <div>
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept=".pdf,.txt,.md"
+                    accept=".pdf,.doc,.docx,.pptx,.txt,.md,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation"
                     onChange={(e) => void handleFileChange(e)}
                     className="sr-only"
-                    aria-label="Upload PDF, text, or markdown note file"
+                    aria-label="Upload PDF, Word, PowerPoint, text, or markdown note file"
                   />
                   <button
                     type="button"
@@ -597,7 +626,7 @@ export function NotesView({
                     className="inline-flex items-center gap-1.5 rounded-lg border border-spruce-border bg-spruce-soft px-3 py-1.5 text-xs font-medium text-spruce hover:bg-spruce hover:text-white disabled:opacity-60"
                   >
                     <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{isExtractingPdf ? 'Reading PDF...' : 'Choose .pdf / .md / .txt'}</span>
+                    <span>{isExtractingPdf ? 'Reading file...' : 'Choose file'}</span>
                   </button>
                 </div>
               </div>
@@ -616,8 +645,8 @@ export function NotesView({
                 }`}
               >
                 {isExtractingPdf
-                  ? 'Extracting text and running browser OCR (stays on your device)...'
-                  : 'Drag and drop a .pdf, .md, or .txt file here (up to 25 MB / 150 pages). Scanned PDFs use free browser-based OCR (first 15 pages).'}
+                  ? 'Extracting text locally in your browser (stays on your device)...'
+                  : 'Drag and drop a .pdf, .doc, .docx, .pptx, .md, or .txt file here (up to 25 MB / 150 pages). Scanned PDFs use free browser OCR (first 15 pages).'}
               </div>
 
               <form onSubmit={handlePasteSubmit} className="mt-5 space-y-4">

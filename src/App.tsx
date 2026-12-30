@@ -51,6 +51,7 @@ import { computeCurrentStreakFromLog, normalizeActivityLog } from './lib/streakM
 import type {
   AnswerRecord,
   DailyUsage,
+  DocumentFormat,
   DocumentPage,
   GroupSharePack,
   MemoryCard,
@@ -604,7 +605,7 @@ export default function App() {
   const handleAddDocument = (
     title: string,
     filename: string,
-    format: 'pdf' | 'md' | 'txt',
+    format: DocumentFormat,
     textOrPages: string | DocumentPage[],
   ): string | null => {
     const today = todayKey();
@@ -1103,7 +1104,7 @@ export default function App() {
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-canvas text-ink">
+    <div className="flex min-h-screen flex-col overflow-x-clip bg-canvas text-ink">
       <TopBar
         activeTab={activeTab}
         onSelectTab={setActiveTab}

@@ -1,3 +1,5 @@
+export type DocumentFormat = 'pdf' | 'md' | 'txt' | 'docx' | 'doc' | 'pptx';
+
 export interface DocumentPage {
   pageNumber: number;
   text: string;
@@ -7,7 +9,7 @@ export interface StudyDocument {
   id: string;
   title: string;
   filename: string;
-  format: 'pdf' | 'md' | 'txt';
+  format: DocumentFormat;
   pages: DocumentPage[];
   wordCount: number;
   chunkCount: number;

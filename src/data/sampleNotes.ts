@@ -1,12 +1,12 @@
 import { chunkDocument, countWords } from '../lib/rag';
-import type { AnswerRecord, DocumentPage, StudyDocument } from '../types';
+import type { AnswerRecord, DocumentFormat, DocumentPage, StudyDocument } from '../types';
 import { buildExtractiveAnswer, buildIndex, DEFAULT_MIN_RELEVANCE, retrievePassages } from '../lib/rag';
 
 function buildDoc(
   id: string,
   title: string,
   filename: string,
-  format: 'pdf' | 'md' | 'txt',
+  format: DocumentFormat,
   uploadedAt: string,
   pages: DocumentPage[],
 ): StudyDocument {

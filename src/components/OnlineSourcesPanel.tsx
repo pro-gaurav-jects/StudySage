@@ -8,6 +8,7 @@ import {
   RefreshCw,
   Search,
 } from 'lucide-react';
+import { extractOfficePages, detectOfficeFormat } from '../lib/officeExtract';
 import { extractPdfPages } from '../lib/pdfExtract';
 import {
   buildDriveFilesQuery,
@@ -16,7 +17,7 @@ import {
   isDriveExportableDoc,
   type DriveFileItem,
 } from '../lib/onlineImport';
-import type { DocumentPage } from '../types';
+import type { DocumentFormat, DocumentPage } from '../types';
 
 interface OnlineSourcesPanelProps {
   mode: 'drive' | 'url';
@@ -26,7 +27,7 @@ interface OnlineSourcesPanelProps {
   onAddDocument: (
     title: string,
     filename: string,
-    format: 'pdf' | 'md' | 'txt',
+    format: DocumentFormat,
     textOrPages: string | DocumentPage[],
   ) => string | null;
   onSuccess: (message: string) => void;
@@ -163,6 +164,23 @@ export function OnlineSourcesPanel({
         const extracted = await extractPdfPages(pdfFile);
         const cleanTitle = file.name.replace(/\.pdf$/i, '').replace(/[-_]+/g, ' ');
         const err = onAddDocument(cleanTitle, pdfFilename, 'pdf', extracted.pages);
+        if (err) {
+          onError(err);
+          return;
+        }
+        onSuccess(
+          `Imported ${extracted.pages.length} ${extracted.pages.length === 1 ? 'page' : 'pages'} from Google Drive ("${file.name}").`,
+        );
+        return;
+      }
+
+      const officeFormat = detectOfficeFormat(file.name);
+      if (officeFormat) {
+        const blob = await res.blob();
+        const officeFile = new File([blob], file.name, { type: file.mimeType });
+        const extracted = await extractOfficePages(officeFile);
+        const cleanTitle = file.name.replace(/\.(docx?|pptx)$/i, '').replace(/[-_]+/g, ' ');
+        const err = onAddDocument(cleanTitle, file.name, extracted.format, extracted.pages);
         if (err) {
           onError(err);
           return;

@@ -42,6 +42,7 @@ export default defineConfig(() => {
         'firebase/app',
         'firebase/auth',
         'jspdf',
+        'jszip',
         'pdfjs-dist',
         'tesseract.js',
         'three',

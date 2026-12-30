@@ -8,7 +8,9 @@ import {
   FileDown,
   Flame,
   Layers,
+  Loader2,
   Lock,
+  LogIn,
   MessageSquare,
   Moon,
   Sun,
@@ -39,6 +41,7 @@ interface HomePageProps {
 interface StoryChapter {
   index: string;
   navLabel: string;
+  shortNavLabel: string;
   kicker: string;
   title: string;
   body: string;
@@ -50,6 +53,7 @@ const STORY_CHAPTERS: StoryChapter[] = [
   {
     index: '01',
     navLabel: '01. Exam Confusion',
+    shortNavLabel: '01 · Exam',
     kicker: 'Exam week reality',
     title: 'Confused when exam days arrive?',
     body: 'Midterms and finals hit with ten chapters to revise, half-remembered definitions, and zero clarity on what actually matters.',
@@ -60,6 +64,7 @@ const STORY_CHAPTERS: StoryChapter[] = [
   {
     index: '02',
     navLabel: '02. PDFs & Notes',
+    shortNavLabel: '02 · Notes',
     kicker: 'Drowning in pages',
     title: 'Holding stacks of PDFs and scattered notes still leaves questions.',
     body: 'Even sitting down with thick 80-page PDFs, lecture slides, and handwritten notebooks makes finding one exact proof or formula exhausting.',
@@ -70,6 +75,7 @@ const STORY_CHAPTERS: StoryChapter[] = [
   {
     index: '03',
     navLabel: '03. Searching StudySage',
+    shortNavLabel: '03 · Search',
     kicker: 'Finding the workspace',
     title: 'Open StudySage on your laptop and connect every source.',
     body: 'Import PDFs, Markdown, Google Drive docs, arXiv papers, Wikipedia, or YouTube captions in seconds and search across your own library.',
@@ -80,6 +86,7 @@ const STORY_CHAPTERS: StoryChapter[] = [
   {
     index: '04',
     navLabel: '04. Exam Ready',
+    shortNavLabel: '04 · Ready',
     kicker: 'Confident recall',
     title: 'Verified answers, mastered flashcards, and steady daily streaks.',
     body: 'Drill weak spots with SM-2 spaced repetition, track your daily GitHub-style study dots, and export clean Q&A PDFs right before exam morning.',
@@ -205,11 +212,11 @@ export function HomePage({
   );
 
   return (
-    <div className="min-h-screen bg-[#050811] text-slate-100">
+    <div className="min-h-screen overflow-x-clip bg-[#050811] text-slate-100">
       {/* Standalone Top Bar when signed out; signed-in mode renders TopBar above */}
       {!isAuthenticated && (
         <header className="sticky top-0 z-30 border-b border-white/15 bg-[#070B16]/60 backdrop-blur-md">
-          <div className="mx-auto flex h-16 max-w-[1360px] items-center justify-between gap-4 px-4 sm:gap-8 sm:px-6 lg:px-8">
+          <div className="mx-auto flex h-16 max-w-[1360px] items-center justify-between gap-2 px-3 sm:px-5 md:gap-3 lg:gap-6 lg:px-8">
             <a
               href="#top"
               aria-label="StudySage top"
@@ -218,24 +225,25 @@ export function HomePage({
               <StudySageLogo variant="cosmic" size="md" />
             </a>
 
-            <nav aria-label="Story chapters" className="hidden items-center gap-2 md:flex">
+            <nav aria-label="Story chapters" className="hidden min-w-0 items-center gap-1 md:flex lg:gap-1.5 xl:gap-2">
               {STORY_CHAPTERS.map((chap, idx) => (
                 <button
                   key={chap.index}
                   type="button"
                   onClick={() => jumpToChapter(idx)}
-                  className={`thick-glass-btn-cosmic inline-flex h-9 shrink-0 items-center rounded-xl px-3.5 text-xs font-semibold whitespace-nowrap ${
+                  className={`thick-glass-btn-cosmic inline-flex h-9 shrink-0 items-center rounded-xl px-2.5 text-[11px] font-semibold whitespace-nowrap lg:px-3 lg:text-xs xl:px-3.5 ${
                     activeChapterIdx === idx
                       ? 'thick-glass-btn-cosmic-active'
                       : 'text-slate-200 hover:text-white'
                   }`}
                 >
-                  {chap.navLabel}
+                  <span className="xl:hidden">{chap.shortNavLabel}</span>
+                  <span className="hidden xl:inline">{chap.navLabel}</span>
                 </button>
               ))}
             </nav>
 
-            <div className="flex shrink-0 items-center gap-2.5">
+            <div className="flex shrink-0 items-center gap-2">
               {onToggleTheme && (
                 <button
                   type="button"
@@ -254,9 +262,15 @@ export function HomePage({
                 type="button"
                 onClick={onSignIn}
                 disabled={isSigningIn}
-                className="thick-glass-btn-cosmic thick-glass-btn-cosmic-active inline-flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-4 text-sm font-semibold disabled:opacity-60"
+                aria-label={isSigningIn ? 'Signing in...' : 'Sign in'}
+                title={isSigningIn ? 'Signing in...' : 'Sign in'}
+                className="thick-glass-btn-cosmic thick-glass-btn-cosmic-active inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl disabled:opacity-60"
               >
-                <span>{isSigningIn ? 'Signing in...' : 'Sign in'}</span>
+                {isSigningIn ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <LogIn className="h-4 w-4" aria-hidden="true" />
+                )}
               </button>
             </div>
           </div>

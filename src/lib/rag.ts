@@ -507,8 +507,14 @@ export function validateWorkspaceBackup(raw: unknown): {
     if (!d || typeof d !== 'object') continue;
     const title = typeof d.title === 'string' ? d.title.trim().slice(0, 160) : '';
     const filename = typeof d.filename === 'string' ? d.filename.trim().slice(0, 160) : 'notes.md';
-    const format: 'pdf' | 'md' | 'txt' =
-      d.format === 'pdf' || d.format === 'txt' ? d.format : 'md';
+    const format =
+      d.format === 'pdf' ||
+      d.format === 'txt' ||
+      d.format === 'docx' ||
+      d.format === 'doc' ||
+      d.format === 'pptx'
+        ? d.format
+        : 'md';
     if (!title || !Array.isArray(d.pages)) continue;
 
     const pages: DocumentPage[] = [];

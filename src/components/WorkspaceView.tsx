@@ -17,7 +17,7 @@ import {
   Trash2,
   Video,
 } from 'lucide-react';
-import type { StudyGroup } from '../types';
+import type { DocumentFormat, StudyGroup } from '../types';
 import {
   ChatAppNotConfiguredError,
   createCalendarEvent,
@@ -66,7 +66,7 @@ interface WorkspaceViewProps {
   onAddDocument: (
     title: string,
     filename: string,
-    format: 'pdf' | 'md' | 'txt',
+    format: DocumentFormat,
     text: string,
   ) => string | null;
 }
